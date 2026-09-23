@@ -2,10 +2,16 @@
 
 - link:
     ~/.zshrc: zshrc
-    ~/.yabairc: yabairc
-    ~/.skhdrc: skhdrc
     ~/.tmux.conf: tmux.conf
+    # C/C++ 全局格式兜底(Google + ColumnLimit 100);项目 .clang-format 优先
+    ~/.clang-format: clang-format
     ~/.config/nvim: nvim
+    # clangd 在 macOS 上读 ~/Library/Preferences/clangd/config.yaml,
+    # 不是 ~/.config/clangd —— 见 clangd --help 的 "User config" 一节
+    ~/Library/Preferences/clangd: clangd
+    ~/.config/aerospace: aerospace
+    ~/.config/borders: borders
     ~/.config/alacritty: alacritty
     ~/.config/fastfetch: fastfetch
     ~/.config/neovide: neovide
+    ~/.config/yazi: yazi
