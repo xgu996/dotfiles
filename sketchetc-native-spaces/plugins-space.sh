@@ -8,11 +8,19 @@
 #   所以 key code 表在这里内联一份, 和 spaces_lib.sh 的 space_keycode() 重复 ——
 #   是有意的重复, 改一处必须改两处。
 
+# 数字项的 NAME 是 space.<N>, 图标项是 space.<N>.app.<n> —— 两者都要能点,
+# 点图标和点数字是同一个意思。
+#
+# ⚠ 这里必须把 .app.<n> 后缀也剥掉。只写 ${NAME#space.} 的话图标项会剥成
+#   "3.app.2", 匹配不上任何 case 分支, 点图标就完全没反应 —— 第一版的 bug。
+SID="${NAME#space.}"
+SID="${SID%%.*}"
+
 # ── 点击: 切到那个桌面 ──
 if [ "$SENDER" = "mouse.clicked" ]; then
   # ⚠ 不是 17+N。macOS 数字键 key code 不连续(22 是 6 不是 5), 上游用算术式
   # 所以只能支持 4 个桌面。见 spaces_lib.sh 里的长注释。
-  case "${NAME#space.}" in
+  case "$SID" in
      1) KEY=18 ;;  2) KEY=19 ;;  3) KEY=20 ;;  4) KEY=21 ;;  5) KEY=23 ;;
      6) KEY=22 ;;  7) KEY=26 ;;  8) KEY=28 ;;  9) KEY=25 ;; 10) KEY=17 ;;
      *) exit 0 ;;
@@ -22,7 +30,13 @@ if [ "$SENDER" = "mouse.clicked" ]; then
 fi
 
 # ── 其余(space_change / 首次加载): 画高亮, 并记下当前是第几个桌面 ──
-SID="${NAME#space.}"
+#
+# 只有数字项负责这件事。图标项是普通 item, 拿不到有意义的 $SELECTED,
+# 让它们也跑一遍只会用错误的值覆盖高亮。
+case "$NAME" in
+  *.app.*) exit 0 ;;
+esac
+
 CACHE="$CONFIG_DIR/.cache"
 
 # 颜色小缓存, 建项时由 items/spaces.sh 生成。取不到就退回完整的 colors.sh。
@@ -30,7 +44,7 @@ source "$CACHE/spaces_colors.sh" 2>/dev/null || source "$CONFIG_DIR/colors.sh"
 
 if [ "$SELECTED" = "true" ]; then
   # 当前桌面号是 spaces_refresh.sh 唯一的「我该查哪个桌面」的依据 ——
-  # CGWindowList 只会返回当前桌面的窗口, 它自己不知道那是第几个。
+  # CGWindowList 只会返回当前可见的窗口, 它自己不知道那是第几个桌面。
   mkdir -p "$CACHE" 2>/dev/null
   printf '%s' "$SID" > "$CACHE/current_space" 2>/dev/null
 

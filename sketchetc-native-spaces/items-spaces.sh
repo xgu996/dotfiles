@@ -8,8 +8,9 @@
 #   但数据源换成 CGWindowList(见 plugins/bin/space_apps.swift)。
 #
 # 和 AeroSpace 版的三处结构差异:
-#   1. 桌面列表是实体, 写死在 spaces_lib.sh 的 SPACE_DESKTOPS, 必须和调度中心里
-#      实际建的桌面数一致 —— 少建一个就多一个点了没反应的空格子。
+#   1. 桌面是实体, 数量问系统(见下面的 space_count_desktops), 不像 AeroSpace 的
+#      persistent-workspaces 那样可以是个定值。写死过一版 10 个, 而调度中心里
+#      被删到 9 个, 第十颗药丸就成了点了没反应的死按钮 —— 所以改成自动读。
 #   2. 高亮回到两态(当前/非当前)。AeroSpace 版是三态, 第三态「别的屏上可见」
 #      靠的是 workspace-is-visible, 原生没有等价物。
 #   3. 高亮由 space.sh 画(sketchybar 的 space 组件会给它 $SELECTED),
@@ -29,6 +30,24 @@ mkdir -p "$CONFIG_DIR/.cache" 2>/dev/null
 # 所以它对刚刚消失的那批项什么都保证不了 —— 在这儿丢掉。
 rm -f "$CONFIG_DIR/.cache/spaces_sig"
 
+# ── 桌面数: 问系统, 不写死 ──
+#
+# 建项时算一次并缓存, spaces_lib.sh 之后只读缓存 —— 算它要起 python3(~65ms),
+# 而 spaces_refresh.sh 每次切桌面/切应用都要 source 那个文件。
+# 这也意味着: 在调度中心增删桌面后要 `sketchybar --reload` 才跟得上。
+_n=$(space_count_desktops)
+if [ -n "$_n" ] && [ "$_n" -gt 0 ] 2>/dev/null; then
+  SPACE_DESKTOPS=($(seq 1 "$_n"))
+  printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')" \
+    > "$CONFIG_DIR/.cache/spaces_desktops.sh" 2>/dev/null
+  # 桌面变少时, 多出来那几个的图标快照就是垃圾了 —— 留着不会被读, 但也没必要。
+  for _stale in "$CONFIG_DIR"/.cache/space_apps/*; do
+    [ -e "$_stale" ] || continue
+    [ "$(basename "$_stale")" -gt "$_n" ] 2>/dev/null && rm -f "$_stale"
+  done
+fi
+unset _n _stale
+
 # 颜色小缓存, 给 space.sh 和 spaces_refresh.sh 用。
 #
 # 为什么不让它们直接 source colors.sh: 实测那个要 ~50ms —— 它得先查缓存新鲜度、
@@ -43,6 +62,14 @@ rm -f "$CONFIG_DIR/.cache/spaces_sig"
   printf 'ANIM_FAST=(%s)\n'   "${ANIM_FAST[*]}"
 } > "$CONFIG_DIR/.cache/spaces_colors.sh" 2>/dev/null
 
+# ── 为什么全部项都挂 display=main ──
+#
+# 系统是「每个显示器独立 Spaces」(spans-displays 未设置, macOS 默认)。这种模式下
+# space 索引跨显示器全局编号: 主屏那 10 个桌面占 1..10, 副屏的桌面从第 11 号起。
+#
+# 也就是说这排药丸只对主屏有意义。不限定 display 的话, 副屏的 bar 上也会画出
+# 1..10, 而副屏永远停在第 11 号 —— 十颗药丸一颗都不会高亮, 看着就是坏的。
+# (副屏要几个桌面就在调度中心给它建几个, 但编号对不上, 得另起一排, 不在本文件范围。)
 args=()
 for sid in "${SPACE_DESKTOPS[@]}"; do
   # --add space(不是 --add item): 这是 sketchybar 的原生 space 组件,
@@ -51,6 +78,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   args+=(--add space space.$sid left
          --set space.$sid
            associated_space=$sid
+           display=main
            icon="$(space_num "$sid")"
            icon.color=$WHITE
            icon.highlight_color=$PINK
@@ -76,6 +104,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   for n in $(seq 1 "$SPACE_MAX_ICONS"); do
     args+=(--add item space.$sid.app.$n left
            --set space.$sid.app.$n
+             display=main
              drawing=off
              icon=" "
              icon.width=$SPACE_ICON_W
@@ -98,6 +127,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   # 成员被隐藏时 bracket 会跟着收缩。
   args+=(--add bracket space.$sid.br "${members[@]}"
          --set space.$sid.br
+           display=main
            background.drawing=on
            background.color=$TRANSPARENT
            background.border_color=$TRANSPARENT

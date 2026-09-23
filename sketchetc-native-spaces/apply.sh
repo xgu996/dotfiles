@@ -9,11 +9,13 @@
 #
 #   ~/dotfiles/sketchetc-native-spaces/apply.sh
 #
+# 桌面数不用配：建项时从 com.apple.spaces.plist 读主显示器的实际桌面数。
+# 但在调度中心增删桌面之后要重跑本脚本（或 `sketchybar --reload`）才跟得上。
+#
 # 前置条件（只需设一次，不归本脚本管）：
-#   - 调度中心里主显示器要有 10 个桌面，数量要和 spaces_lib.sh 的
-#     SPACE_DESKTOPS 一致 —— 少建一个就多一个点了没反应的空格子
-#   - 系统设置 > 键盘 > 键盘快捷键 > 调度中心 >「切换到桌面 1..10」全部勾选
-#     （对应 com.apple.symbolichotkeys 的 118..127）
+#   - 系统设置 > 键盘 > 键盘快捷键 > 调度中心 >「切换到桌面 N」要勾选，
+#     有几个桌面就勾几个（对应 com.apple.symbolichotkeys 的 118..127）。
+#     没勾的那个，药丸点了不会有反应。
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

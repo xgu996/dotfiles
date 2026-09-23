@@ -1,29 +1,71 @@
 #!/bin/bash
 # 工作区部件的共用常量与工具函数（macOS 原生 Spaces 版）。
-# 由 items/spaces.sh(建池)、plugins/space.sh(点击+高亮)、
+# 由 items/spaces.sh(建项池)、plugins/space.sh(点击+高亮)、
 # plugins/spaces_refresh.sh(填图标) 共用。
 
 # ── 桌面列表 ──
 #
-# 必须跟两处保持一致:
-#   1. 调度中心里主显示器实际建了几个桌面
-#   2. 系统设置 > 键盘 > 键盘快捷键 > 调度中心 >「切换到桌面 N」的勾选
-#      (对应 com.apple.symbolichotkeys 的 118..127)
+# 不写死，从系统读。
 #
-# 原生 Spaces 和 AeroSpace 的 persistent-workspaces 不一样: 桌面是实体，
-# 少建一个这里就多一个点了没反应的空格子。改数量要两边一起改。
-SPACE_DESKTOPS=(1 2 3 4 5 6 7 8 9 10)
+# 第一版写死成 (1..10)，而用户在调度中心删掉了第 10 个桌面 —— 第十颗药丸就成了
+# 死的：点它发 ctrl-T，而那个桌面已经不存在。写死的数字和调度中心里的实际桌面
+# 之间没有任何强制对齐，迟早会漂。
+#
+# 这个值由 items/spaces.sh 在建项时算一次并写进缓存，这里只读缓存 ——
+# 因为 spaces_refresh.sh 每次切桌面/切应用都会 source 本文件，而算它要起一个
+# python3（~65ms，见 spaces_refresh.sh 顶部的性能说明），不能放在热路径上。
+#
+# ⚠ 于是有个结果：在调度中心增删桌面之后，要 `sketchybar --reload` 才会跟上。
+if [ -r "$CONFIG_DIR/.cache/spaces_desktops.sh" ]; then
+  source "$CONFIG_DIR/.cache/spaces_desktops.sh"
+else
+  # 缓存还没建起来时的兜底。取 4 是因为上游原版就是 4 个，
+  # 宁可少画几颗也不要画出点了没反应的。
+  SPACE_DESKTOPS=(1 2 3 4)
+fi
 
 SPACE_MAX_ICONS=4       # 一个桌面最多画几个图标, 超出的在数字旁写 +N
 SPACE_ICON_H=17         # 画出来的高度; 药丸的背景是 24pt
 SPACE_ICON_W=19         # 图标项的宽度
 SPACE_ICON_SCALE=0.53   # macOS 给的是 32pt · 17/32
 
+# 数主显示器上有几个普通桌面。只由 items/spaces.sh 在建项时调用 —— 别放进热路径。
+#
+# 只数 type == 0 的：全屏应用、Dashboard 在同一个数组里但 type 不同，
+# 算进去的话开一个全屏窗口药丸就会多一颗。
+space_count_desktops() {
+  python3 - <<'PY' 2>/dev/null
+import plistlib, subprocess, os
+raw = subprocess.run(
+    ["plutil", "-convert", "xml1", "-o", "-",
+     os.path.expanduser("~/Library/Preferences/com.apple.spaces.plist")],
+    capture_output=True).stdout
+try:
+    mons = plistlib.loads(raw)["SpacesDisplayConfiguration"]["Management Data"]["Monitors"]
+except Exception:
+    raise SystemExit
+def ndesk(m):
+    return len([x for x in m.get("Spaces", []) if x.get("type") == 0])
+# 主显示器在这份 plist 里的 Display Identifier 就是字符串 "Main"。
+# 找不到就退而求其次取桌面最多的那块，总比什么都不画强。
+main = next((m for m in mons if m.get("Display Identifier") == "Main"), None)
+if main is None and mons:
+    main = max(mons, key=ndesk)
+if main is None:
+    raise SystemExit
+n = ndesk(main)
+# macOS 默认只给前 10 个桌面「切换到桌面 N」热键（symbolichotkeys 118..127），
+# 再多的桌面点了也切不过去，所以封顶 10 —— 画出来会是个骗人的按钮。
+if n > 0:
+    print(min(n, 10))
+PY
+}
+
 # 桌面编号写成大写数字: 壹 贰 叁 肆 伍 陆 柒 捌 玖 拾。
 #
 # 沿用 AeroSpace 版的做法。试过罗马数字, 换掉了: JetBrainsMono Nerd Font
 # 没有 Unicode 的 Ⅰ Ⅱ Ⅲ (U+2160 那一段), 只能用 ASCII 拼, 于是 VIII 有四个
-# 字符宽而 I 只有一个, 十个药丸宽度参差不齐。大写数字每个都是一个全角字,
+# 字符宽而 I 只有一个, 药丸宽度参差不齐。大写数字每个都是一个全角字,
 # 宽度反而齐。字体本身没有 CJK, 靠 macOS 回退到苹方渲染。
 space_num() { # <1..10> -> 大写数字
   case "$1" in
