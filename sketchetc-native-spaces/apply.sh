@@ -38,6 +38,26 @@ else
   echo "⚠ space_apps 没编译出来 —— 图标会是空的，数字和点击仍正常" >&2
 fi
 
+# ── 桌面数在这里算, 不在 sketchybar 里算 ──
+#
+# 这是桌面数的权威来源。本脚本跑在用户的登录 shell 里, python3 一定在;
+# 而 sketchybar 由 launchd 拉起, 环境不同 —— 实测 space_count_desktops 在那个
+# 环境下返回空, 当时缓存又不存在, 于是退回兜底值 4, 药丸只剩 4 颗。
+# 把缓存在这里写好, items/spaces.sh 就只是「读」, 算不出来也不会退化。
+mkdir -p "$APP/config/.cache"
+_n=$(CONFIG_DIR="$APP/config" bash -c "source '$APP/config/plugins/spaces_lib.sh'; space_count_desktops")
+if [ -n "${_n:-}" ] && [ "$_n" -gt 0 ] 2>/dev/null; then
+  printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')" \
+    > "$APP/config/.cache/spaces_desktops.sh"
+  # ⚠ 必须写 ${_n} 而不是 $_n —— 后面紧跟的是全角括号，bash 会把那个多字节
+  #   字符的字节当成变量名的一部分，变成 `_n（`，在 set -u 下直接 unbound 报错。
+  #   中文注释/输出里只要变量后面紧跟非 ASCII 字符，就得用花括号括起来。
+  echo "主显示器桌面数 = ${_n}（已写入 .cache/spaces_desktops.sh）"
+else
+  echo "⚠ 读不出主显示器桌面数 —— 药丸会退回兜底的 4 颗。" >&2
+  echo "  手查: plutil -p ~/Library/Preferences/com.apple.spaces.plist | grep -c 'type\" => 0'" >&2
+fi
+
 # 换数据源之后旧缓存的格式对不上，清掉重建
 rm -rf "$APP/config/.cache/space_apps" "$APP/config/.cache/spaces_sig" 2>/dev/null || true
 
