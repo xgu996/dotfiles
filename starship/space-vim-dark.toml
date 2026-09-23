@@ -38,7 +38,7 @@ $time\
 [ ](fg:color_bg1)\
 $line_break$character"""
 
-palette = 'terminal_dark'
+palette = 'gruvboxdark'
 
 # 变量名沿用 blood-d / gruvbox-rainbow 的 (orange/yellow/aqua...), 只换值 ——
 # 名字不动, 上面的 format 和下面每一段才能一行都不用改。
@@ -255,3 +255,25 @@ color_docker = 'bright-white'   # docker 段的字
 color_green  = 'green'          # 提示符正常
 color_red    = 'red'            # 提示符报错
 color_purple = 'purple'         # vim replace 提示符
+
+# gruvbox dark 固定配色。
+#
+# 为什么不走 ANSI: 当前终端 profile 的普通色和亮色几乎是同一组（都是偏荧光的），
+# ANSI 里根本没有「偏暗那一组」可选，terminal_dark 出来就是荧光胶囊压白字。
+# 想要 gruvbox 的暗胶囊只能写死色值 —— 代价是换终端主题时它不跟着变。
+#
+# 胶囊底色 = gruvbox faded 组往底色 #282828 压暗，压到配 #ebdbb2 至少 4.5:1 为止:
+# spacevimdark 那套写死 36~44%，但 gruvbox 的绿/青绿在 40% 时只有 4.1:1，所以改成
+# 逐色解系数。色相照样保留。
+[palettes.gruvboxdark]
+color_fg0    = '#ebdbb2'   # 胶囊上的字 (gruvbox fg)
+color_bg1    = '#32302f'   # 时间段 (soft bg)
+color_bg3    = '#3c3836'   # docker/conda 段 (bg1)
+color_orange = '#3c6769'   # os + user   ← 蓝 #458588 压暗
+color_yellow = '#854f68'   # directory   ← 紫 #b16286 压暗
+color_aqua   = '#4b674c'   # git         ← 青绿 #689d6a 压暗
+color_blue   = '#646420'   # 语言版本    ← 绿 #98971a 压暗
+color_docker = '#8ec07c'   # docker 段的字 (bright aqua)
+color_green  = '#b8bb26'   # 提示符正常 (bright green, 是字不是底)
+color_red    = '#fb4934'   # 提示符报错 (bright red)
+color_purple = '#d3869b'   # vim replace 提示符
