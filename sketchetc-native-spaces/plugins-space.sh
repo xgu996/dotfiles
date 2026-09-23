@@ -1,9 +1,17 @@
 #!/bin/bash
-source "$CONFIG_DIR/colors.sh"
+# 单个桌面项的点击处理 + 高亮。
+#
+# ⚠ 点击这条路径刻意不 source 任何东西, 沿用 AeroSpace 版 2026-08-09 的实测结论:
+#     source colors.sh     ~50ms   (要查缓存新鲜度、再 source user_config.sh)
+#     source spaces_lib.sh  ~2ms
+#   点击既不画颜色也不用图标尺寸, 那两行纯粹是白烧, 而且烧在最敏感的路径上。
+#   所以 key code 表在这里内联一份, 和 spaces_lib.sh 的 space_keycode() 重复 ——
+#   是有意的重复, 改一处必须改两处。
+
+# ── 点击: 切到那个桌面 ──
 if [ "$SENDER" = "mouse.clicked" ]; then
-  # ⚠ 上游是 KEY=$((17 + N))，只在 N=1..4 成立 —— macOS 数字键的 key code
-  # 不连续（22 是 6 不是 5）。下面这张表照 com.apple.symbolichotkeys
-  # 118..127 的 parameters 实测值抄的，改之前先 plutil 看一眼那个 plist。
+  # ⚠ 不是 17+N。macOS 数字键 key code 不连续(22 是 6 不是 5), 上游用算术式
+  # 所以只能支持 4 个桌面。见 spaces_lib.sh 里的长注释。
   case "${NAME#space.}" in
      1) KEY=18 ;;  2) KEY=19 ;;  3) KEY=20 ;;  4) KEY=21 ;;  5) KEY=23 ;;
      6) KEY=22 ;;  7) KEY=26 ;;  8) KEY=28 ;;  9) KEY=25 ;; 10) KEY=17 ;;
@@ -13,5 +21,29 @@ if [ "$SENDER" = "mouse.clicked" ]; then
   exit 0
 fi
 
-sketchybar "${ANIM_FAST[@]}" --set "$NAME" icon.highlight="$SELECTED" \
-  background.color=$([ "$SELECTED" = "true" ] && echo $ITEM_BG_COLOR || echo $TRANSPARENT)
+# ── 其余(space_change / 首次加载): 画高亮, 并记下当前是第几个桌面 ──
+SID="${NAME#space.}"
+CACHE="$CONFIG_DIR/.cache"
+
+# 颜色小缓存, 建项时由 items/spaces.sh 生成。取不到就退回完整的 colors.sh。
+source "$CACHE/spaces_colors.sh" 2>/dev/null || source "$CONFIG_DIR/colors.sh"
+
+if [ "$SELECTED" = "true" ]; then
+  # 当前桌面号是 spaces_refresh.sh 唯一的「我该查哪个桌面」的依据 ——
+  # CGWindowList 只会返回当前桌面的窗口, 它自己不知道那是第几个。
+  mkdir -p "$CACHE" 2>/dev/null
+  printf '%s' "$SID" > "$CACHE/current_space" 2>/dev/null
+
+  sketchybar --set "$NAME" icon.highlight=on \
+             --set "space.$SID.br" background.border_color="$PINK" \
+                                   background.color="$ITEM_BG_COLOR" >/dev/null 2>&1
+
+  # 桌面刚切过来, 现在才查得到它有哪些应用。放后台, 不挡高亮。
+  # 必须在写完 current_space 之后 —— 顺序反了会查到上一个桌面头上。
+  "$PLUGIN_DIR/spaces_refresh.sh" >/dev/null 2>&1 &
+else
+  sketchybar --set "$NAME" icon.highlight=off \
+             --set "space.$SID.br" background.border_color="$TRANSPARENT" \
+                                   background.color="$TRANSPARENT" >/dev/null 2>&1
+fi
+exit 0
