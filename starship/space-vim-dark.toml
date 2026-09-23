@@ -38,7 +38,7 @@ $time\
 [ ](fg:color_bg1)\
 $line_break$character"""
 
-palette = 'gruvboxdark'
+palette = 'terminal_dark'
 
 # 变量名沿用 blood-d / gruvbox-rainbow 的 (orange/yellow/aqua...), 只换值 ——
 # 名字不动, 上面的 format 和下面每一段才能一行都不用改。
