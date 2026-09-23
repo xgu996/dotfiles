@@ -42,8 +42,12 @@ rm -f "$CONFIG_DIR/.cache/spaces_sig"
 _n=$(space_count_desktops 2>/dev/null)
 if [ -n "$_n" ] && [ "$_n" -gt 0 ] 2>/dev/null; then
   SPACE_DESKTOPS=($(seq 1 "$_n"))
-  printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')" \
-    > "$CONFIG_DIR/.cache/spaces_desktops.sh" 2>/dev/null
+  # ⚠ 这个缓存文件里同时放着 SPACE_DISPLAY(由 apply.sh 算的主屏序号)。
+  #   只写 SPACE_DESKTOPS 会把它冲掉, 药丸就又画回副屏上去了 —— 两行一起写。
+  {
+    printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')"
+    [ -n "${SPACE_DISPLAY:-}" ] && printf 'SPACE_DISPLAY=%s\n' "$SPACE_DISPLAY"
+  } > "$CONFIG_DIR/.cache/spaces_desktops.sh" 2>/dev/null
   # 桌面变少时, 多出来那几个的图标快照就是垃圾了 —— 留着不会被读, 但也没必要。
   for _stale in "$CONFIG_DIR"/.cache/space_apps/*; do
     [ -e "$_stale" ] || continue
@@ -66,16 +70,26 @@ unset _n _stale
   printf 'ANIM_FAST=(%s)\n'   "${ANIM_FAST[*]}"
 } > "$CONFIG_DIR/.cache/spaces_colors.sh" 2>/dev/null
 
-# ── 关于多显示器 ──
+# ── 只画在主显示器上 ──
 #
 # 系统是「每个显示器独立 Spaces」(spans-displays 未设置, macOS 默认)。这种模式下
 # space 索引跨显示器全局编号: 主屏那几个桌面占 1..N, 副屏的桌面从 N+1 起。
-# 也就是说这排药丸只对主屏有意义, 副屏的 bar 上画出来也不会高亮。
+# 这排药丸只对主屏有意义 —— 画在副屏上就是「显示着主屏的桌面和主屏的应用图标」,
+# 既不会高亮也不对应那块屏的内容。
 #
-# ⚠ 试过给所有项加 display=main 让副屏不画, 撤销了 —— 用户当时正在用的那块屏
-#   不是 macOS 认的「主屏」, 结果药丸整排消失。宁可在副屏上多一排不高亮的,
-#   也不要让它在某块屏上凭空没有。
+# ⚠ 第一版写的是 display=main, 药丸整排消失了。sketchybar v2.24.0 的 display
+#   合法取值是 <数字>|all|active, "main" 不在其中, 无效值的结果是哪块屏都不画。
+#   现在用数字: apply.sh 跑 `space_apps --main-index` 算出主屏在排列里的序号,
+#   写进 .cache/spaces_desktops.sh, spaces_lib.sh 读成 SPACE_DISPLAY。
 #
+# ⚠ 算不出来就一个字都不写 —— 宁可副屏上多一排没用的, 也不要再来一次整排消失。
+#   这是上一次的教训: 不确定的值不要往 display 里塞。
+if [ -n "${SPACE_DISPLAY:-}" ] && [ "${SPACE_DISPLAY}" -gt 0 ] 2>/dev/null; then
+  _disp=(display="$SPACE_DISPLAY")
+else
+  _disp=()
+fi
+
 # 图标归属的污染是另一回事, 已经在 bin/space_apps.swift 里按
 # CGDisplayBounds(CGMainDisplayID()) 过滤掉了 —— 那个修复和这里无关, 保留。
 args=()
@@ -86,6 +100,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   args+=(--add space space.$sid left
          --set space.$sid
            associated_space=$sid
+           ${_disp[@]+"${_disp[@]}"}
            icon="$(space_num "$sid")"
            icon.color=$WHITE
            icon.highlight_color=$PINK
@@ -111,6 +126,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   for n in $(seq 1 "$SPACE_MAX_ICONS"); do
     args+=(--add item space.$sid.app.$n left
            --set space.$sid.app.$n
+             ${_disp[@]+"${_disp[@]}"}
              drawing=off
              icon=" "
              icon.width=$SPACE_ICON_W
@@ -133,6 +149,7 @@ for sid in "${SPACE_DESKTOPS[@]}"; do
   # 成员被隐藏时 bracket 会跟着收缩。
   args+=(--add bracket space.$sid.br "${members[@]}"
          --set space.$sid.br
+           ${_disp[@]+"${_disp[@]}"}
            background.drawing=on
            background.color=$TRANSPARENT
            background.border_color=$TRANSPARENT

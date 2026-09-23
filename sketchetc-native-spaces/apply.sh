@@ -46,13 +46,37 @@ fi
 # 把缓存在这里写好, items/spaces.sh 就只是「读」, 算不出来也不会退化。
 mkdir -p "$APP/config/.cache"
 _n=$(CONFIG_DIR="$APP/config" bash -c "source '$APP/config/plugins/spaces_lib.sh'; space_count_desktops")
+
+# 主显示器在排列里的序号，给 items/spaces.sh 的 display=<N> 用。
+# ⚠ 不能写 display=main —— sketchybar v2.24.0 的合法取值是 <数字>|all|active，
+#   "main" 是无效值，结果是哪块屏都不画，药丸整排消失。踩过一次。
+# ⚠ 算不出来就不写这一行，items/spaces.sh 会因此完全不加 display，
+#   退化成「两块屏都画」。宁可副屏多一排没用的，也不要再整排消失。
+# 可以用环境变量覆盖，万一 helper 算出的序号和 sketchybar 的编号对不上:
+#     SPACE_DISPLAY=2 ~/dotfiles/sketchetc-native-spaces/apply.sh
+# 症状是药丸跑到了错误的那块屏上。设成 0 或空则完全不限定 display。
+_d="${SPACE_DISPLAY:-}"
+if [ -z "$_d" ] && [ -x "$APP/config/plugins/bin/space_apps" ]; then
+  _d=$("$APP/config/plugins/bin/space_apps" --main-index 2>/dev/null || true)
+fi
+# 写成显式 if 而不是 `[ ... ] && _d=""` —— 后者在 set -e 下要靠
+# AND-OR 列表的豁免规则才不会中止脚本，太依赖细节。
+if [ "${_d:-}" = "0" ]; then _d=""; fi
+
 if [ -n "${_n:-}" ] && [ "$_n" -gt 0 ] 2>/dev/null; then
-  printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')" \
-    > "$APP/config/.cache/spaces_desktops.sh"
+  {
+    printf 'SPACE_DESKTOPS=(%s)\n' "$(seq 1 "$_n" | tr '\n' ' ')"
+    [ -n "${_d:-}" ] && printf 'SPACE_DISPLAY=%s\n' "$_d"
+  } > "$APP/config/.cache/spaces_desktops.sh"
   # ⚠ 必须写 ${_n} 而不是 $_n —— 后面紧跟的是全角括号，bash 会把那个多字节
   #   字符的字节当成变量名的一部分，变成 `_n（`，在 set -u 下直接 unbound 报错。
   #   中文注释/输出里只要变量后面紧跟非 ASCII 字符，就得用花括号括起来。
-  echo "主显示器桌面数 = ${_n}（已写入 .cache/spaces_desktops.sh）"
+  echo "主显示器桌面数 = ${_n}"
+  if [ -n "${_d:-}" ]; then
+    echo "主显示器排列序号 = ${_d}（药丸只画在这块屏上）"
+  else
+    echo "⚠ 算不出主显示器序号 —— 药丸会画在所有屏上（副屏那排不会高亮）" >&2
+  fi
 else
   echo "⚠ 读不出主显示器桌面数 —— 药丸会退回兜底的 4 颗。" >&2
   echo "  手查: plutil -p ~/Library/Preferences/com.apple.spaces.plist | grep -c 'type\" => 0'" >&2

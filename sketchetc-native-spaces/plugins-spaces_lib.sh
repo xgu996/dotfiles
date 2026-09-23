@@ -16,6 +16,13 @@
 # python3（~65ms，见 spaces_refresh.sh 顶部的性能说明），不能放在热路径上。
 #
 # ⚠ 于是有个结果：在调度中心增删桌面之后，要 `sketchybar --reload` 才会跟上。
+#
+# 这个缓存文件里有两个值:
+#   SPACE_DESKTOPS  主显示器的桌面列表
+#   SPACE_DISPLAY   主显示器在排列里的序号，给 items/spaces.sh 的 display=<N>。
+#                   算不出来时这一行不写 —— items/spaces.sh 会因此完全不加
+#                   display，药丸退化成「两块屏都画」。这是故意的降级方向:
+#                   宁可副屏多一排没用的，也不要因为一个无效值整排消失。
 if [ -r "$CONFIG_DIR/.cache/spaces_desktops.sh" ]; then
   source "$CONFIG_DIR/.cache/spaces_desktops.sh"
 else
