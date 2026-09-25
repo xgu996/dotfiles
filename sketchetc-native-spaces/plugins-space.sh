@@ -42,19 +42,18 @@ CACHE="$CONFIG_DIR/.cache"
 # 颜色小缓存, 建项时由 items/spaces.sh 生成。取不到就退回完整的 colors.sh。
 source "$CACHE/spaces_colors.sh" 2>/dev/null || source "$CONFIG_DIR/colors.sh"
 
+# ⚠ 2026-09-25: 这里原来还干两件事, 都删了 ——
+#   1. 把当前桌面号写进 .cache/current_space
+#   2. 在后台触发一次 spaces_refresh.sh
+#   那是 CGWindowList 时代的产物: 它只看得见当前桌面, 所以必须先告诉
+#   spaces_refresh.sh「现在是第几个桌面」, 再趁桌面可见的时候赶紧查一次。
+#   换成 space_windows_change 之后, 每个桌面的应用列表由 sketchybar 直接在
+#   $INFO 里给出并带着桌面号, 不再需要「当前桌面」这个概念 ——
+#   切桌面这条路径现在只画高亮, 一个子进程都不起。
 if [ "$SELECTED" = "true" ]; then
-  # 当前桌面号是 spaces_refresh.sh 唯一的「我该查哪个桌面」的依据 ——
-  # CGWindowList 只会返回当前可见的窗口, 它自己不知道那是第几个桌面。
-  mkdir -p "$CACHE" 2>/dev/null
-  printf '%s' "$SID" > "$CACHE/current_space" 2>/dev/null
-
   sketchybar --set "$NAME" icon.highlight=on \
              --set "space.$SID.br" background.border_color="$PINK" \
                                    background.color="$ITEM_BG_COLOR" >/dev/null 2>&1
-
-  # 桌面刚切过来, 现在才查得到它有哪些应用。放后台, 不挡高亮。
-  # 必须在写完 current_space 之后 —— 顺序反了会查到上一个桌面头上。
-  "$PLUGIN_DIR/spaces_refresh.sh" >/dev/null 2>&1 &
 else
   sketchybar --set "$NAME" icon.highlight=off \
              --set "space.$SID.br" background.border_color="$TRANSPARENT" \

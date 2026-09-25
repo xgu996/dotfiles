@@ -26,16 +26,23 @@ install -m 755 "$SRC/items-spaces.sh"           "$APP/config/items/spaces.sh"
 install -m 755 "$SRC/plugins-space.sh"          "$APP/config/plugins/space.sh"
 install -m 755 "$SRC/plugins-spaces_refresh.sh" "$APP/config/plugins/spaces_refresh.sh"
 install -m 644 "$SRC/plugins-spaces_lib.sh"     "$APP/config/plugins/spaces_lib.sh"
-install -m 644 "$SRC/bin-space_apps.swift"      "$APP/config/plugins/bin/space_apps.swift"
+install -m 644 "$SRC/bin-main_display.swift"    "$APP/config/plugins/bin/main_display.swift"
 echo "已写入 5 个文件到 $APP/config"
+
+# ⚠ 旧 helper 必须删掉, 不是留着不管。
+#   2026-09-25 之前叫 space_apps, 除了算主屏序号还负责查窗口。查窗口那半边
+#   没有了, 文件也改了名 —— 但 build.sh 会编译 plugins/bin 下**任何** .swift,
+#   旧源文件留着就会一直被编出一个没人调用的二进制, 而且下次有人翻到它会
+#   以为图标还是从那儿来的。
+rm -f "$APP/config/plugins/bin/space_apps.swift" "$APP/config/plugins/bin/space_apps"
 
 # build.sh 会编译 plugins/bin 下任何「二进制不存在或比源文件旧」的 .swift。
 # 不用自己调 swiftc —— 硬编码列表会在新 helper 落地时悄悄漏掉。
 CONFIG_DIR="$APP/config" "$APP/config/plugins/build.sh"
-if [ -x "$APP/config/plugins/bin/space_apps" ]; then
-  echo "space_apps helper 已就绪"
+if [ -x "$APP/config/plugins/bin/main_display" ]; then
+  echo "main_display helper 已就绪"
 else
-  echo "⚠ space_apps 没编译出来 —— 图标会是空的，数字和点击仍正常" >&2
+  echo "⚠ main_display 没编译出来 —— 药丸会画在所有屏上，其余功能不受影响" >&2
 fi
 
 # ── 桌面数在这里算, 不在 sketchybar 里算 ──
@@ -56,8 +63,8 @@ _n=$(CONFIG_DIR="$APP/config" bash -c "source '$APP/config/plugins/spaces_lib.sh
 #     SPACE_DISPLAY=2 ~/dotfiles/sketchetc-native-spaces/apply.sh
 # 症状是药丸跑到了错误的那块屏上。设成 0 或空则完全不限定 display。
 _d="${SPACE_DISPLAY:-}"
-if [ -z "$_d" ] && [ -x "$APP/config/plugins/bin/space_apps" ]; then
-  _d=$("$APP/config/plugins/bin/space_apps" --main-index 2>/dev/null || true)
+if [ -z "$_d" ] && [ -x "$APP/config/plugins/bin/main_display" ]; then
+  _d=$("$APP/config/plugins/bin/main_display" 2>/dev/null || true)
 fi
 # 写成显式 if 而不是 `[ ... ] && _d=""` —— 后者在 set -e 下要靠
 # AND-OR 列表的豁免规则才不会中止脚本，太依赖细节。
@@ -82,8 +89,12 @@ else
   echo "  手查: plutil -p ~/Library/Preferences/com.apple.spaces.plist | grep -c 'type\" => 0'" >&2
 fi
 
-# 换数据源之后旧缓存的格式对不上，清掉重建
-rm -rf "$APP/config/.cache/space_apps" "$APP/config/.cache/spaces_sig" 2>/dev/null || true
+# 换数据源之后旧缓存的格式对不上，清掉重建。
+# ⚠ 2026-09-25 起 space_apps/<N> 里存的是**应用名**(Alacritty)而不是 bundle id
+#   (org.alacritty) —— 两种格式混在一起会画出一半空图标，必须清。
+#   current_space 也不再有人写/读了，一并删掉。
+rm -rf "$APP/config/.cache/space_apps" "$APP/config/.cache/current_space" 2>/dev/null || true
+rm -f "$APP/config/.cache"/spaces_sig.* "$APP/config/.cache/spaces_sig" 2>/dev/null || true
 
 # spaces 部件默认是 off，上游升级可能把用户配置补回默认值
 WCONF="$HOME/.config/sketchetc/widgets.conf"
@@ -99,6 +110,9 @@ fi
 
 cat <<'EOF'
 
-提醒: 图标只在「你切过去过的桌面」上有 —— CGWindowList 只能看到当前桌面，
-这是选公开 API 的代价。刚 reload 完只有当前桌面有图标，切一圈就都填上了。
+图标现在来自 sketchybar 内置的 space_windows_change 事件（它内部走 SkyLight，
+能枚举所有桌面），不再需要「切过去一次」才显示。
+
+刚 reload 完缓存是空的，药丸上会是一排「—」，等 sketchybar 发第一轮事件才填满。
+开关任意一个窗口、或者切一次桌面就会立刻填满 —— 之后缓存跨 reload 保留。
 EOF
