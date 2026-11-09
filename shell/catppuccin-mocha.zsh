@@ -1,0 +1,6 @@
+# Catppuccin Mocha; sourced after existing fzf options.
+export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS} --color=bg+:#313244,bg:#1e1e2e,spinner:#f5e0dc,hl:#f38ba8 --color=fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc --color=marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8 --color=selected-bg:#45475a,border:#6c7086,label:#cdd6f4"
+export LS_COLORS='di=38;2;137;180;250:ln=38;2;148;226;213:or=38;2;243;139;168:mi=38;2;243;139;168:ex=38;2;166;227;161:pi=38;2;249;226;175:so=38;2;245;194;231:bd=38;2;249;226;175:cd=38;2;249;226;175:fi=38;2;205;214;244:*.zip=38;2;245;194;231:*.tar=38;2;245;194;231:*.gz=38;2;245;194;231:*.xz=38;2;245;194;231:*.7z=38;2;245;194;231:*.png=38;2;148;226;213:*.jpg=38;2;148;226;213:*.jpeg=38;2;148;226;213:*.gif=38;2;148;226;213:*.webp=38;2;148;226;213:*.mp4=38;2;249;226;175:*.mp3=38;2;249;226;175:*.pdf=38;2;166;227;161:*.md=38;2;205;214;244:*.py=38;2;249;226;175:*.rs=38;2;250;179;135:*.c=38;2;137;180;250:*.cpp=38;2;137;180;250:*.h=38;2;180;190;254:*.lua=38;2;137;180;250:*.json=38;2;249;226;175:*.toml=38;2;249;226;175:*.yaml=38;2;249;226;175'
+export ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#7f849c'
+export HISTORY_SUBSTRING_SEARCH_HIGHLIGHT_FOUND='bg=#313244,fg=#cba6f7,bold'
+export HISTORY_SUBSTRING_SEARCH_HIGHLIGHT_NOT_FOUND='bg=#313244,fg=#f38ba8,bold'

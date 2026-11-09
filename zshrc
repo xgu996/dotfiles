@@ -23,6 +23,7 @@ fi
 if [[ ! ${ZIM_HOME}/init.zsh -nt ${ZDOTDIR:-${HOME}}/.zimrc ]]; then
   source ${ZIM_HOME}/zimfw.zsh init -q
 fi
+source "$HOME/dotfiles/shell/catppuccin-mocha-syntax.zsh"
 source ${ZIM_HOME}/init.zsh
 
 # History substring search
@@ -38,18 +39,21 @@ unset key
 # ------------------
 alias proxy="export http_proxy=http://127.0.0.1:7890;export https_proxy=http://127.0.0.1:7890;export ALL_PROXY=socks5://127.0.0.1:7890"
 alias unproxy="unset http_proxy;unset https_proxy;unset ALL_PROXY"
-alias vi="nvim"
-alias vim="nvim"
+alias vi="/opt/homebrew/bin/nvim"
+# alias vv="/opt/homebrew/bin/vim"
+alias vim="/opt/homebrew/bin/nvim"
 alias reload="source ~/.zshrc"
 alias ra="yazi"
 alias lc='colorls -lA --sd'
 alias pc='fastfetch'
 alias ad="ollama run deepseek-r1:8b"
+alias gcc="/opt/homebrew/bin/gcc-16"
+alias g++="/opt/homebrew/bin/g++-16"
 
 # ------------------
 # Environment Variables
 # ------------------
-export TERM=xterm-256color
+# export TERM=xterm-256color
 export EDITOR=nvim
 export LC_ALL=en_US.UTF-8 
 export LANG=en_US.UTF-8
@@ -63,8 +67,13 @@ export NEOVIM_BIN="/opt/homebrew/bin/nvim"
 # ------------------
 # Compiler and Tools
 # ------------------
-export CC=/opt/homebrew/Cellar/llvm/19.1.7/bin/clang
-
+# export CC=/opt/homebrew/Cellar/llvm/19.1.7/bin/clang
+# export CC=/usr/bin/clang
+# export CXX=/usr/bin/clang++
+export CC=clang
+export Cxx=clang++
+# export CC=$CONDA_PREFIX/bin/clang
+# export CXX=$CONDA_PREFIX/bin/clang++
 # ------------------
 # Netgen Initialization
 # ------------------
@@ -93,7 +102,7 @@ unset __conda_setup
 # ------------------
 # LSCOLORS
 # ------------------
-# export LSCOLORS="exfxcxdxbxexexabagacad"
+export LSCOLORS="exfxcxdxbxexexabagacad"
 alias ls='lsd'
 alias l='ls -l'
 alias la='ls -a'
@@ -131,7 +140,7 @@ export fzf_preview_cmd='[[ $(file --mime {}) =~ binary ]] && echo {} is a binary
 # ------------------
 # Oh My Posh
 # ------------------
-eval "$(oh-my-posh init zsh --config ~/cat.omp.json)"
+# eval "$(oh-my-posh init zsh --config ~/magic.omp.json)"
 
 # ------------------
 # NVM Initialization
@@ -153,3 +162,17 @@ path=('/Users/biubiu/.juliaup/bin' $path)
 export PATH
 
 # <<< juliaup initialize <<<
+
+# >>> open ai api key >>>
+# OPENAI_API_KEY is supplied by the local environment.
+export PATH="/opt/homebrew/opt/gcc/bin:$PATH"
+export PATH="/Users/biubiu/.local/bin:$PATH"
+
+# ------------------
+# starship prompt
+# Catppuccin Mocha: prompt, fzf, file colors, autosuggestions.
+# ------------------
+source "$HOME/dotfiles/shell/catppuccin-mocha.zsh"
+export STARSHIP_CONFIG="$HOME/dotfiles/starship/catppuccin-mocha.toml"
+eval "$(starship init zsh)"
+ulimit -n 8192

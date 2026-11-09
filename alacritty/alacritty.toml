@@ -1,4 +1,5 @@
-import = ["/Users/biubiu/.config/alacritty/tokyonight.toml", "/Users/biubiu/.config/alacritty/fonts.toml"]
+import = ["/Users/biubiu/.config/alacritty/catppuccin-mocha.toml", "/Users/biubiu/.config/alacritty/fonts.toml"]
+# Catppuccin Mocha, matching the shell and terminal applications.
 # import = ["/Users/biubiu/.config/alacritty/fonts.toml"]
 # Maple Mono SC NF
 live_config_reload = true

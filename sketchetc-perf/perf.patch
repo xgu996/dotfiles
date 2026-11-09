@@ -1,0 +1,1700 @@
+diff --git a/config/colors.sh b/config/colors.sh
+index fdf725b..30aa91b 100755
+--- a/config/colors.sh
++++ b/config/colors.sh
+@@ -13,13 +13,20 @@ uc_ensure
+ # depend on which config it was built from, so one cache file shared across
+ # different SKETCHETC_CONFIG values hands back another run's palette. The test
+ # suite tripped over exactly that.
+-ENV_CACHE="$CONFIG_DIR/.cache/env$(printf '%s' "$USER_CONF_DIR" | cksum | cut -d' ' -f1).sh"
++# The key is the path with its separators flattened, not a cksum: `printf |
++# cksum | cut` is three process spawns, and this file is sourced on every event,
++# so it was ~6ms of fork overhead per hover for a value that never changes.
++# Flattening is also injective, which a 32-bit checksum is not.
++ENV_CACHE="$CONFIG_DIR/.cache/env${USER_CONF_DIR//\//_}.sh"
+ 
+ _env_cache_stale() {
+   [ -f "$ENV_CACHE" ] || return 0
+   local f
+-  # -nt is a bash builtin, so these comparisons cost no processes
+-  for f in "$(uc_path settings)" "$(uc_path widgets)"; do
++  # -nt is a bash builtin, so these comparisons cost no processes — and neither
++  # do the paths themselves: uc_path is called in a subshell, which is a fork
++  # apiece on a hot path where the answer is always one of two known files.
++  for f in "$USER_SETTINGS" "$USER_WIDGETS" \
++           "$CONFIG_DIR/settings.default.conf" "$CONFIG_DIR/widgets.default.conf"; do
+     [ -e "$f" ] && [ "$f" -nt "$ENV_CACHE" ] && return 0
+   done
+   # editing a theme or iconset in place has to invalidate it too
+diff --git a/config/items/apple.sh b/config/items/apple.sh
+index c08dcf6..8d1d6bd 100755
+--- a/config/items/apple.sh
++++ b/config/items/apple.sh
+@@ -32,8 +32,14 @@ add_row reload   󰑓 "Reload SketchyBar" "sketchybar --reload"
+ add_row settings2 󰒓 "Settings…" "osascript -e 'do shell script \"nohup $PLUGIN_DIR/settings_open.sh > /dev/null 2>&1 &\"'"
+ add_row sound    󰋋 "Notification sound…" "$PLUGIN_DIR/notify_pick.sh"
+ 
+-FS_LABEL=$([ -f "$CONFIG_DIR/.fs_guard_off" ] && echo "Fullscreen Guard: OFF" || echo "Fullscreen Guard: ON")
+-add_row fsguard 󰊓 "$FS_LABEL" 'CFG="$HOME/.config/sketchybar"; if [ -f "$CFG/.fs_guard_off" ]; then rm "$CFG/.fs_guard_off"; sketchybar --set apple.fsguard label="Fullscreen Guard: ON"; else touch "$CFG/.fs_guard_off"; sketchybar --set apple.fsguard label="Fullscreen Guard: OFF"; fi' keep_open
++# This row toggled a .fs_guard_off marker file, but fs_guard.sh reads the
++# `fs_guard` settings key — the migration that moved markers into settings.conf
++# only rewrote the reader. So clicking this changed its own label and nothing
++# else: the guard could not be turned off from the menu that claims to own it.
++# Both sides now go through the same state accessors.
++FS_LABEL="Fullscreen Guard: ON"
++[ "$(state_get fs_guard)" = "off" ] && FS_LABEL="Fullscreen Guard: OFF"
++add_row fsguard 󰊓 "$FS_LABEL" '. "$CONFIG_DIR/plugins/user_config.sh"; if [ "$(state_get fs_guard)" = "off" ]; then state_set fs_guard on; FSL=ON; else state_set fs_guard off; FSL=OFF; fi; sketchybar --set apple.fsguard label="Fullscreen Guard: $FSL"' keep_open
+ 
+ add_row update 󰚰 "Check for updates…" "osascript -e 'do shell script \"nohup $PLUGIN_DIR/update_now.sh > /dev/null 2>&1 &\"'"
+ add_row revert 󰩈 "Revert to macOS bar" "$PLUGIN_DIR/revert.sh"
+diff --git a/config/items/pomodoro.sh b/config/items/pomodoro.sh
+index 8b27a07..96a2d48 100755
+--- a/config/items/pomodoro.sh
++++ b/config/items/pomodoro.sh
+@@ -1,9 +1,17 @@
+ #!/bin/bash
+ widget_on pomodoro || return 0
++# update_freq starts at 0 and pomodoro.sh raises it to 1 when a timer is
++# actually counting down. A permanent 1s tick spent ~24ms per second redrawing
++# the same idle icon — the single largest standing cost on the bar — for a
++# widget that has nothing to say until you start it. A reload mid-timer picks
++# the tick back up because the state file survives.
++POMO_FREQ=0
++[ -f "${TMPDIR:-/tmp}/sketchybar_pomo" ] && POMO_FREQ=1
++
+ sketchybar --add item pomodoro right \
+   --set pomodoro \
+     width=dynamic \
+-    update_freq=1 \
++    update_freq=$POMO_FREQ \
+     icon=$ICON_POMO \
+     icon.color=$WHITE \
+     label.drawing=off \
+diff --git a/config/plugins/ai_agents.sh b/config/plugins/ai_agents.sh
+index fb49fec..38f120a 100755
+--- a/config/plugins/ai_agents.sh
++++ b/config/plugins/ai_agents.sh
+@@ -13,47 +13,57 @@ close_popup_on_exit
+ running() { ps -axo pid=,etime=,%cpu=,comm= | grep -E "$AGENT_RE"; }
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
++  # Four independent helpers — two token scans, the rules lookup and `ps` — each
++  # a fresh python3 or process launch, were run one after another: ~400ms of
++  # strictly serial waiting for four answers that do not depend on each other.
++  # Fire them together and collect below; the click now waits for the slowest,
++  # not the sum.
++  T="${TMPDIR:-/tmp}/sketchetc_agents.$$"
++  "$CONFIG_DIR/plugins/agents_usage.sh"          > "$T.total" 2>/dev/null &
++  "$CONFIG_DIR/plugins/agents_usage.sh" project  > "$T.proj"  2>/dev/null &
++  "$CONFIG_DIR/plugins/agents_rules.sh" path     > "$T.rules" 2>/dev/null &
++  running                                        > "$T.ps"    2>/dev/null &
++  wait
++
+   pop_begin ai_agents "$POP_W_WIDE"
+   pop_head "Agents"
+   i=0
+   while read -r pid etime pcpu comm; do
+     [ -n "$pid" ] || continue
+     i=$((i + 1))
+-    pop_row "a$i" "$ICON_AGENTS" "$(printf '%s · up %s · %s%% cpu' "${comm##*/}" "$etime" "$pcpu")" \
++    pop_row "$ICON_AGENTS" "$(printf '%s · up %s · %s%% cpu' "${comm##*/}" "$etime" "$pcpu")" \
+       "kill $pid 2>/dev/null; sketchybar --set ai_agents popup.drawing=off; $CONFIG_DIR/plugins/notify.sh agents 'Agents' 'Stopped ${comm##*/}'" \
+       "$PURPLE"
+-  done < <(running)
+-  [ "$i" = 0 ] && pop_row none "$ICON_AGENTS" "nothing running" "" "$WHITE"
++  done < "$T.ps"
++  [ "$i" = 0 ] && pop_row "$ICON_AGENTS" "nothing running" "" "$WHITE"
+ 
+   # Today's tokens, read from local transcripts. Tokens only, never a cost: the
+   # rates are not in those files, so a dollar figure would be invented.
+-  read -r TIN TOUT TCACHE < <("$CONFIG_DIR/plugins/agents_usage.sh" 2>/dev/null)
++  read -r TIN TOUT TCACHE < "$T.total" 2>/dev/null
+   if [ -n "$TIN" ]; then
+-    pop_kv tin  󰁝 "in today"    "$TIN"    "$CYAN"
+-    pop_kv tout 󰁅 "out today"   "$TOUT"   "$PINK"
+-    pop_kv tcac 󰆼 "cached"      "$TCACHE" "$WHITE"
+-    n=0
++    pop_kv 󰁝 "in today"  "$TIN"    "$CYAN"
++    pop_kv 󰁅 "out today" "$TOUT"   "$PINK"
++    pop_kv 󰆼 "cached"    "$TCACHE" "$WHITE"
+     while IFS=$'\t' read -r tokens proj; do
+       [ -n "$proj" ] || continue
+-      n=$((n + 1))
+-      pop_kv "p$n" 󰉋 "$(printf '%.11s' "$proj")" "$tokens" "$PURPLE"
+-    done < <("$CONFIG_DIR/plugins/agents_usage.sh" project 2>/dev/null)
++      pop_kv 󰉋 "$(printf '%.11s' "$proj")" "$tokens" "$PURPLE"
++    done < "$T.proj"
+   fi
+ 
+   # the rules file for the project you were last working in, which is the one
+   # you actually keep editing
+-  RULES=$("$CONFIG_DIR/plugins/agents_rules.sh" path 2>/dev/null)
+-  [ -n "$RULES" ] && pop_row rules 󰈙 "Open $(basename "$RULES")" \
++  read -r RULES < "$T.rules" 2>/dev/null
++  [ -n "$RULES" ] && pop_row 󰈙 "Open ${RULES##*/}" \
+     "sketchybar --set ai_agents popup.drawing=off; open -t '$RULES'" "$CYAN"
++  rm -f "$T".*
+ 
+   # only shown when ollama is actually installed
+   if command -v ollama >/dev/null 2>&1; then
+     MODEL=$(ollama ps 2>/dev/null | awk 'NR==2 {print $1}')
+-    pop_kv ollama 󰧑 "ollama" "${MODEL:-idle}" "$ORANGE"
++    pop_kv 󰧑 "ollama" "${MODEL:-idle}" "$ORANGE"
+   fi
+ 
+-  pop_end
+-  toggle_popup
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/aura.sh b/config/plugins/aura.sh
+index 1947c40..49fcc0a 100755
+--- a/config/plugins/aura.sh
++++ b/config/plugins/aura.sh
+@@ -12,14 +12,13 @@ if [ "$SENDER" = "mouse.clicked" ]; then
+ 
+   pop_begin aura "$POP_W"
+   pop_head "Aura tracker"
+-  pop_kv today  "$ICON_AURA" "today"        "$TODAY"    "$PINK"
+-  pop_kv week   󰃭 "last 7 days"  "$WEEK"     "$CYAN"
+-  pop_kv month  󰸘 "last 30 days" "$MONTH"    "$WHITE"
+-  pop_kv streak 󰈸 "streak"       "${STREAK} d" "$ORANGE"
+-  pop_row open  󰥶 "Open aura…" \
++  pop_kv "$ICON_AURA" "today"        "$TODAY"      "$PINK"
++  pop_kv 󰃭 "last 7 days"  "$WEEK"       "$CYAN"
++  pop_kv 󰸘 "last 30 days" "$MONTH"      "$WHITE"
++  pop_kv 󰈸 "streak"       "${STREAK} d" "$ORANGE"
++  pop_row 󰥶 "Open aura…" \
+     "sketchybar --set aura popup.drawing=off; osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/aura_open.sh > /dev/null 2>&1 &\"'"
+-  pop_end
+-  toggle_popup
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/battery.sh b/config/plugins/battery.sh
+index 51e9605..0ea4b0c 100755
+--- a/config/plugins/battery.sh
++++ b/config/plugins/battery.sh
+@@ -36,12 +36,11 @@ if [ "$SENDER" = "mouse.clicked" ]; then
+ 
+   pop_begin battery "$POP_W"
+   pop_head "Battery"
+-  pop_row  time 󰥔 "$TIME_LEFT" "" "$ORANGE"
+-  pop_kv   cycles 󰑓 "cycles"    "${CYCLES:-?}"     "$ORANGE"
+-  pop_kv   health 󰁹 "health"    "${HEALTH:-?}%"    "$HCOL"
+-  pop_kv   cond   󰗠 "condition" "${COND:-?}"       "$HCOL"
+-  pop_end
+-  toggle_popup
++  pop_row 󰥔 "$TIME_LEFT" "" "$ORANGE"
++  pop_kv  󰑓 "cycles"    "${CYCLES:-?}"  "$ORANGE"
++  pop_kv  󰁹 "health"    "${HEALTH:-?}%" "$HCOL"
++  pop_kv  󰗠 "condition" "${COND:-?}"    "$HCOL"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/bluetooth.sh b/config/plugins/bluetooth.sh
+index 515ea5a..06b42aa 100755
+--- a/config/plugins/bluetooth.sh
++++ b/config/plugins/bluetooth.sh
+@@ -4,32 +4,28 @@ hover
+ close_popup_on_exit
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/bluetooth.row\..*/' 2>/dev/null
+-  sketchybar --add item bluetooth.row.head popup.bluetooth \
+-    --set bluetooth.row.head icon.drawing=off background.drawing=off \
+-      label="Paired devices (click to connect)" label.color=$CYAN label.font="$HEAD_FONT" \
+-      label.padding_left=12 label.padding_right=12
++  # One message for the whole popup instead of a --remove (~117ms on its own)
++  # plus one invocation per device. Going through pop_row also fixes the rows'
++  # width: the literal `$POP_W_WIDE` here was missing its `width=`, so sketchybar
++  # was handed a bare "340" and every device row sized itself to its own label.
++  pop_begin bluetooth "$POP_W_WIDE"
++  pop_head "Paired devices (click to connect)"
+   # battery percentages where macOS reports them
+   BATT=$(system_profiler SPBluetoothDataType 2>/dev/null | awk -F': ' '
+     /^ {10}[A-Za-z0-9]/ {dev=$1; gsub(/^ +|:$/,"",dev)}
+     /Battery Level/ {print dev "|" $2}')
+-  i=0
+   while IFS=, read -r addr rest; do
+     NAME_D=$(echo "$rest" | sed 's/^ *//')
+     [ -z "$addr" ] && continue
+-    i=$((i + 1))
+     CONN=○; COLOR=0x66ffffff
+     blueutil --is-connected "$addr" 2>/dev/null | grep -q 1 && CONN=● && COLOR=$PINK
+     PCT=$(echo "$BATT" | awk -F'|' -v n="$NAME_D" '$1 == n {print " · " $2}' | head -1)
+-    sketchybar --add item "bluetooth.row.$i" popup.bluetooth \
+-      --set "bluetooth.row.$i" icon="$CONN" icon.color="$COLOR" icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 $POP_W_WIDE \
+-        label="${NAME_D}${PCT}" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="if blueutil --is-connected $addr | grep -q 1; then blueutil --disconnect $addr; else blueutil --connect $addr; fi; sketchybar --set bluetooth popup.drawing=off" \
+-      --subscribe "bluetooth.row.$i" mouse.entered mouse.exited
++    pop_row "$CONN" "${NAME_D}${PCT}" \
++      "if blueutil --is-connected $addr | grep -q 1; then blueutil --disconnect $addr; else blueutil --connect $addr; fi; sketchybar --set bluetooth popup.drawing=off" \
++      "$COLOR"
+   done < <(blueutil --paired --format csv 2>/dev/null | awk -F, '{print $1 "," $2}' | sed 's/address: //; s/ name: "\(.*\)"/\1/' )
+-  toggle_popup
++  pop_empty "nothing paired"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/click_watch.sh b/config/plugins/click_watch.sh
+index 0908592..a9a2b4b 100755
+--- a/config/plugins/click_watch.sh
++++ b/config/plugins/click_watch.sh
+@@ -2,35 +2,93 @@
+ # Permanent 1s watcher, kept deliberately CHEAP (no queries when idle).
+ # Marker file "<item> <clicks-at-open>" is written by toggle_popup; any click
+ # AFTER open with the cursor below the bar/popup zone closes the popup.
++#
++# The tick used to look exactly once and go back to sleep, so a click away from
++# a popup took up to a full second to register. click_wait turns the rest of the
++# tick into a blocking wait that returns the instant the click counter moves, so
++# dismissal lands in ~40ms while the process stays asleep in between.
+ BIN="$CONFIG_DIR/plugins/bin/mouse_info"
+-[ -x "$BIN" ] || exit 0
++WAIT="$CONFIG_DIR/plugins/bin/click_wait"
++[ -x "$BIN" ] || [ -x "$WAIT" ] || exit 0
+ MARKER="${TMPDIR:-/tmp}/sketchybar_open_popup"
++# Set by popup_row.sh while the cursor sits on a row. A click there belongs to
++# that row — including rows that deliberately keep the popup open — so it must
++# not read as "dismiss". This mattered little when dismissal took up to a second
++# to notice; at ~40ms it would snap the popup shut under the pointer.
++INSIDE="${TMPDIR:-/tmp}/sketchybar_popup_hover"
+ 
+-read -r OPEN_ITEM BASE < <(cat "$MARKER" 2>/dev/null)
++# -f first: bash applies `< "$MARKER"` before `2>/dev/null` takes effect, so a
++# missing marker wrote a "No such file or directory" to stderr every single
++# second that no popup was open. The read builtin still replaces a cat spawn.
++[ -f "$MARKER" ] || exit 0
++read -r OPEN_ITEM BASE < "$MARKER" 2>/dev/null
+ [ -z "$OPEN_ITEM" ] && exit 0
+ 
+ # one cheap verification: marker can go stale if a click_script closed the popup
+ DRAWING=$(sketchybar --query "$OPEN_ITEM" 2>/dev/null | awk '/"popup"/ {getline l; print (l ~ /"on"/) ? 1 : 0; exit}')
+ if [ "$DRAWING" != "1" ]; then
+-  rm -f "$MARKER"
++  rm -f "$MARKER" "$INSIDE"
+   exit 0
+ fi
+ 
+-read -r _ Y CLICKS _ _ _ < <("$BIN")
++# x y clicks — click_wait is CoreGraphics-only and costs ~45ms against
++# mouse_info's ~85ms of AppKit, and prints the same first three fields.
++mouse_now() {
++  if [ -x "$WAIT" ]; then "$WAIT"; else "$BIN" | cut -d' ' -f1-3; fi
++}
++
++# toggle_popup writes the baseline from a detached process so the click that
++# opens the popup does not wait on it. If it has not landed yet (or never will,
++# because the helper failed), adopt the current counter here so the popup stays
++# dismissable on the next tick rather than being stuck open forever.
++if [ -z "$BASE" ]; then
++  read -r _ _ CLICKS < <(mouse_now)
++  echo "$OPEN_ITEM ${CLICKS:-0}" > "$MARKER"
++  exit 0
++fi
+ 
+ # any click below the bar closes the popup; the volume popup gets a taller
+-# protected zone so slider drags aren't cut short. Row click_scripts still run
+-# before the close lands on the next tick.
++# protected zone so slider drags aren't cut short.
+ ZONE=30
+ [ "$OPEN_ITEM" = "volume" ] && ZONE=150
+ ZONE="${CLICKWATCH_ZONE:-$ZONE}"
+ 
+-if [ "$CLICKS" -gt "${BASE:-$CLICKS}" ] && [ "$Y" -gt "$ZONE" ]; then
++# <clicks-now> <cursor-y> — the single place that decides what a click means.
++# Returns 0 only when nothing has happened and the caller should keep watching.
++judge() {
++  local now="$1" y="$2" still
++  [ "$now" -gt "$BASE" ] || return 0                # nothing new: keep waiting
++  # a row's click_script may have swapped popups underneath us; closing
++  # everything would then kill the popup that click just opened
++  read -r still _ < "$MARKER" 2>/dev/null
++  [ "$still" = "$OPEN_ITEM" ] || return 1
++  if [ -f "$INSIDE" ] || [ "$y" -le "$ZONE" ]; then
++    # the click landed on a row or on the bar itself: move the baseline forward
++    # so the NEXT click is judged on its own merits
++    echo "$OPEN_ITEM $now" > "$MARKER"
++    return 1
++  fi
+   sketchybar --set "/.*/" popup.drawing=off
+-  rm -f "$MARKER"
++  rm -f "$MARKER" "$INSIDE"
++  return 1
++}
++
++# Volume is excluded from the blocking wait: it owns the remainder of the tick
++# for live slider tracking, and its taller protected zone means a drag must not
++# be cut short.
++if [ "$OPEN_ITEM" != "volume" ] && [ -x "$WAIT" ]; then
++  # Returns immediately if a click already happened, otherwise sleeps until one
++  # does. click_wait prints on timeout as well, and a process substitution does
++  # not propagate its exit status to `read` — so a click is confirmed by
++  # comparing the counter, never by the fact that a line arrived.
++  read -r _ Y CLICKS < <("$WAIT" "$BASE" 900)
++  judge "${CLICKS:-$BASE}" "${Y:-0}"
+   exit 0
+ fi
+ 
++read -r _ Y CLICKS < <(mouse_now)
++judge "$CLICKS" "$Y" || exit 0
++
+ # live volume while its popup is open: ~6 sub-ticks inside this 1s tick
+ if [ "$OPEN_ITEM" = "volume" ]; then
+   LASTP=-1
+diff --git a/config/plugins/clipboard.sh b/config/plugins/clipboard.sh
+index 46487d5..4f5ed52 100755
+--- a/config/plugins/clipboard.sh
++++ b/config/plugins/clipboard.sh
+@@ -27,51 +27,38 @@ build_popup() {
+   pop_begin clipboard "$POP_W_WIDE"
+   pop_head "Clipboard"
+ 
+-  local i=0 f
++  local f
+   while read -r f; do
+     [ -n "$f" ] || continue
+-    i=$((i + 1))
+     if [[ "$f" == *-img.png ]]; then
+       local scale stamp
+       scale=$(awk -v h="$(img_height "$STORE/$f")" 'BEGIN {printf "%.4f", 36 / h}')
+       # macOS ships bash 3.2, which predates printf's %()T, so this stays a spawn
+       stamp=$(date -r "${f%%-*}" '+%H:%M' 2>/dev/null)
+-      args+=(--add item "clipboard.row.$i" popup.clipboard
+-             --set "clipboard.row.$i" icon=" " icon.width=72 icon.padding_left=10 icon.padding_right=6
+-               icon.background.drawing=on
+-               icon.background.height=36
+-               icon.background.color=$TRANSPARENT
+-               icon.background.image="$STORE/$f"
+-               icon.background.image.scale="$scale"
+-               icon.background.image.corner_radius=4
+-               background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=$POP_W_WIDE
+-               label="image · $stamp" label.font="$ROW_FONT" label.padding_right=12
+-               script="$CONFIG_DIR/plugins/popup_row.sh"
+-               click_script="$CONFIG_DIR/plugins/clipboard_row.sh paste '$STORE/$f'"
+-             --subscribe "clipboard.row.$i" mouse.entered mouse.exited)
++      pop_image "$STORE/$f" "$scale" "image · $stamp" \
++        "$CONFIG_DIR/plugins/clipboard_row.sh paste '$STORE/$f'"
+     else
+       # read builtin instead of head|tr|cut: three spawns per row added up
+       local preview
+       IFS= read -r -n 200 preview < "$STORE/$f" 2>/dev/null
+       preview=${preview//$'\t'/ }
+       preview=${preview:0:42}
+-      pop_row "e$i" 󰦨 "$preview" "$CONFIG_DIR/plugins/clipboard_row.sh paste '$STORE/$f'" "$WHITE"
++      pop_row 󰦨 "$preview" "$CONFIG_DIR/plugins/clipboard_row.sh paste '$STORE/$f'" "$WHITE"
+     fi
+   done < <(ls -t "$STORE" 2>/dev/null | grep -v '^\.' | grep -v '\.h$' | head -"$MAX")
+ 
+   pop_empty "nothing copied yet"
+-  pop_row prompts 󰛨 "Prompts · Option+P" \
++  pop_row 󰛨 "Prompts · Option+P" \
+     "sketchybar --set clipboard popup.drawing=off; osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/prompts.sh > /dev/null 2>&1 &\"'"
+   # the shortcut is the point of the widget, so say it where people will read it
+   pop_hint "Option+V opens this in any app"
+-  pop_end
+ }
+ 
+ case "$SENDER" in
+   clip_hotkey|mouse.clicked)
+     capture
+     build_popup
+-    toggle_popup
++    pop_open
+     exit 0
+     ;;
+   clip_captured)
+diff --git a/config/plugins/cpu.sh b/config/plugins/cpu.sh
+index 8830066..383ae73 100755
+--- a/config/plugins/cpu.sh
++++ b/config/plugins/cpu.sh
+@@ -4,28 +4,16 @@ hover
+ close_popup_on_exit
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/cpu.top\..*/' 2>/dev/null
+-  sketchybar --add item cpu.top.head popup.cpu \
+-    --set cpu.top.head icon.drawing=off background.drawing=off label="Top CPU" \
+-      label.color=$CYAN label.font="$HEAD_FONT" \
+-      label.padding_left=12 label.padding_right=12
+-  i=0
+-  ps -arcxo %cpu=,comm= | head -5 | while read -r pcpu comm; do
+-    i=$((i + 1))
+-    sketchybar --add item "cpu.top.$i" popup.cpu \
+-      --set "cpu.top.$i" icon.drawing=off background.drawing=off \
+-        label="$(printf '%-18.18s %5s%%' "$(basename "$comm")" "$pcpu")" \
+-        label.font="$ROW_FONT" label.padding_left=12 label.padding_right=12
+-  done
+-  sketchybar --add item cpu.top.clear popup.cpu \
+-    --set cpu.top.clear icon=$ICON_CLEAN icon.color=$PINK icon.padding_left=12 \
+-      background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280 \
+-      label="Clear RAM" label.color=$PINK \
+-      label.font="JetBrainsMono Nerd Font:Bold:12.0" label.padding_right=12 \
+-      script="$CONFIG_DIR/plugins/popup_row.sh" \
+-      click_script="sketchybar --set cpu popup.drawing=off; $CONFIG_DIR/plugins/ram_reclaim.sh &" \
+-    --subscribe cpu.top.clear mouse.entered mouse.exited
+-  toggle_popup
++  # One invocation for the whole popup, not seven — see ram.sh for the numbers.
++  pop_begin cpu "$POP_W"
++  pop_head "Top CPU"
++  while read -r pcpu comm; do
++    [ -n "$pcpu" ] || continue
++    pop_text "$(printf '%-18.18s %5s%%' "${comm##*/}" "$pcpu")"
++  done < <(ps -arcxo %cpu=,comm= | head -5)
++  pop_row "$ICON_CLEAN" "Clear RAM" \
++    "sketchybar --set cpu popup.drawing=off; $CONFIG_DIR/plugins/ram_reclaim.sh &" "$PINK"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/front_app.sh b/config/plugins/front_app.sh
+index b8ea8c9..3e8e255 100755
+--- a/config/plugins/front_app.sh
++++ b/config/plugins/front_app.sh
+@@ -2,30 +2,213 @@
+ source "$CONFIG_DIR/plugins/hover.sh"
+ hover
+ close_popup_on_exit
+-source "$CONFIG_DIR/plugins/icon_map_fn.sh"
++
++# The visible apps, front to back, as "<name><TAB><bundleID>". Takes the
++# already-fetched visibleProcessList so the caller can use that cheap call
++# (~11ms) on its own as a change signature.
++#
++# System Events was the obvious source and the wrong one: that AppleScript
++# measured 430-620ms, which the popup then sat on before drawing anything. Launch
++# Services already holds the same list and answers in ~65ms. It also hands back
++# bundle IDs and the *localized* names — System Events reported "ghostty" and
++# "MuMuPlayer" for apps actually called Ghostty and MuMu模拟器 — so both the
++# label and the activation are more accurate, not just faster.
++visible_apps() { # <visibleProcessList output>
++  local vis="$1"
++  [ -n "$vis" ] || return 0
++  # `lsappinfo list` dumps all ~780 processes and costs ~55ms against the 11ms
++  # of the visible list, so it is only reached when the row set must be rebuilt.
++  lsappinfo list 2>/dev/null | awk -v vis="$vis" '
++    BEGIN {   # visibleProcessList is already in front-to-back order: keep it
++      n = split(vis, v, /[ \t]+/)
++      for (i = 1; i <= n; i++)
++        if (match(v[i], /ASN:[^-]+-[^-]+/)) order[substr(v[i], RSTART, RLENGTH)] = i
++    }
++    /^[ \t]*[0-9]+\) "/ {
++      name = $0
++      sub(/^[ \t]*[0-9]+\) "/, "", name); sub(/".*/, "", name)
++      cur = (match($0, /ASN:[^-]+-[^:]+/)) ? substr($0, RSTART, RLENGTH) : ""
++      next
++    }
++    /bundleID=/ {
++      if (cur != "" && (cur in order)) {
++        b = ""
++        if (match($0, /bundleID="[^"]*"/)) {   # unbundled apps report [ NULL ]
++          b = substr($0, RSTART + 10, RLENGTH - 11)
++        }
++        printf "%d\t%s\t%s\n", order[cur], name, b
++      }
++      cur = ""
++    }
++  ' | sort -n | cut -f2-
++}
++
++# ---- icons -----------------------------------------------------------------
++# sketchybar-app-font is the bar's icon language, and where it has a glyph that
++# is what a row should use. It does not have many: 242 glyphs against the 1600+
++# applications icon_map_fn.sh knows names for. Two ways that showed up in the
++# app menu, both of them silent:
++#
++#   · mapped to :default: — MuMu模拟器, 喜马拉雅, Nutstore, AlDente all came out
++#     as the same anonymous square, and a menu of identical squares is one you
++#     have to read every line of.
++#   · mapped to a glyph the installed font does not carry — Ghostty, Microsoft
++#     Outlook, Cisco AnyConnect. The font has no Latin letters, so ":ghostty:"
++#     does not degrade to text, it draws nothing whatsoever.
++#
++# macOS already has the answer: sketchybar takes `image=app.<bundle id>` and
++# loads the real application icon. So the glyph is still the first choice when
++# the font genuinely has it, and the app's own icon covers everything else —
++# which is every bundled app, correctly, without a hand-maintained list.
++#
++# ALIASED is the one thing the font cannot be asked about: apps it draws with
++# *someone else's* glyph. Add a name here (exactly as the popup labels it) to
++# send it to its own icon instead.
++source "$CONFIG_DIR/plugins/app_font_glyphs.sh"
++ALIASED="|Skim|QQ|"
++# Glyphs and images are drawn by different machinery — one from font metrics,
++# one filling a background box — so left-aligning them against the same padding
++# puts them in visibly different places, and every row that fell back to an app
++# icon sat further out than its neighbours. Both kinds get the same fixed icon
++# column instead, and each is centred inside it: the glyph by icon.align, the
++# image by an x_offset of half the slack. Same column width for both is also
++# what keeps every label starting on one line.
++# Aligning the two kinds of icon is entirely a question of what can be moved.
++# An app image is pinned to the row's own left edge: icon.padding_left,
++# icon.background.x_offset and icon.background.padding_left were each measured
++# against a screenshot and none of them shifts it by a single point. A glyph
++# does follow icon.padding_left. So the glyphs come to the images, not the other
++# way round, and the left margin both of them lost is paid back once as the
++# row's padding — which moves the row edge, and the image with it.
++#
++# The label column is a separate knob: it is icon.width + icon.padding_right,
++# and icon.padding_left does not enter into it. Both kinds therefore declare the
++# same icon.width and every label starts on one line regardless of which branch
++# drew the icon.
++ICON_COL=24             # icon column, shared by glyph rows and image rows
++ICON_PAD_L=0            # glyph ink lands ~2pt in even at 0; the image is at ~1.5
++ICON_PAD_R=4
++ROW_PAD_L=13            # the row's own inset, so icons are not flush to the border
++REAL_ICON_H=16          # drawn height; the popup row is 26pt, so this sits inside it
++REAL_ICON_SCALE=0.50    # macOS hands these over at 32pt · 16/32
++BAR_ICON_H=15           # the bar pill's own background is 24pt
++BAR_ICON_SCALE=0.47     # 15/32
++
++real_icon() { # <app name> <glyph> — true when it should use the app's own icon
++  [ "$2" = ":default:" ] && return 0
++  case "$ALIASED" in *"|$1|"*) return 0 ;; esac
++  # no glyph list (fontTools missing, unreadable font): trust the map as before
++  [ -n "$APP_GLYPHS" ] || return 1
++  case "$APP_GLYPHS" in *"$2"*) return 1 ;; esac
++  return 0
++}
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/front_app.app\..*/' 2>/dev/null
++  # Building the rows is now the expensive part, and it is not the IPC: handing
++  # sketchybar seventeen add/set/subscribe triples costs ~200ms of its own item
++  # creation and layout, which the next call then blocks on. The rows only need
++  # rebuilding when the set of running apps actually changed, and between two
++  # opens it usually has not. Remember what was built; on a match, just open it.
++  #
++  # sketchybarrc clears the signature at load, so a reload — which drops every
++  # item — cannot leave this claiming rows that no longer exist.
++  # The signature is the *cheap* call. visibleProcessList already names every
++  # visible app and their front-to-back order, which is exactly what would make
++  # the rows differ, and it answers in ~11ms — so the common "nothing changed"
++  # open never touches the 55ms full dump either.
++  SIG="${TMPDIR:-/tmp}/sketchybar_front_app_rows"
++  VIS=$(lsappinfo visibleProcessList 2>/dev/null)
++  if [ -n "$VIS" ] && [ -f "$SIG" ] && [ "$VIS" = "$(cat "$SIG")" ]; then
++    toggle_popup
++    exit 0
++  fi
++
++  LIST=$(visible_apps "$VIS")
++  source "$CONFIG_DIR/plugins/icon_map_fn.sh"
++
++  # One invocation, not one per app. Each --add costs ~64ms of IPC, so seventeen
++  # apps spent 1.1s adding rows to a popup that was not on screen yet.
++  #
++  # Rows are hidden and reused rather than removed and rebuilt: a `--remove`
++  # costs ~117ms inside sketchybar whether or not its regex matches anything,
++  # while re-adding a name that already exists is free. See popup_lib.
++  args=(--set '/front_app\.app\..*/' drawing=off)
+   i=0
+-  osascript -e 'tell application "System Events" to get name of every application process whose visible is true' \
+-    | tr ',' '\n' | sed 's/^ *//' | while IFS= read -r app; do
+-    [ -z "$app" ] && continue
++  while IFS=$'\t' read -r app bid; do
++    [ -n "$app" ] || continue
+     i=$((i + 1))
+     __icon_map "$app"
+-    sketchybar --add item "front_app.app.$i" popup.front_app \
+-      --set "front_app.app.$i" icon="$icon_result" \
+-        icon.font="sketchybar-app-font:Regular:14.0" icon.padding_left=10 \
+-        label="$app" label.padding_right=12 background.corner_radius=6 background.drawing=off \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="osascript -e 'tell application \"$app\" to activate'; sketchybar --set front_app popup.drawing=off" \
+-      --subscribe "front_app.app.$i" mouse.entered mouse.exited
+-  done
+-  toggle_popup
++    # `open -b` targets the bundle, so an app whose AppleScript name differs from
++    # its display name still activates. Only unbundled apps fall back to a name.
++    if [ -n "$bid" ]; then
++      activate="open -b '$bid'"
++    else
++      activate="osascript -e 'tell application \"$app\" to activate'"
++    fi
++    args+=(--add item "front_app.app.$i" popup.front_app
++           --set "front_app.app.$i" drawing=on
++             label="$app" label.padding_right=12 background.corner_radius=6 background.drawing=off
++             script="$CONFIG_DIR/plugins/popup_row.sh"
++             click_script="$activate; sketchybar --set front_app popup.drawing=off"
++           --subscribe "front_app.app.$i" mouse.entered mouse.exited)
++    args+=(--set "front_app.app.$i" padding_left=$ROW_PAD_L icon.align=center
++             icon.padding_left=$ICON_PAD_L icon.padding_right=$ICON_PAD_R icon.width=$ICON_COL)
++    if [ -n "$bid" ] && real_icon "$app" "$icon_result"; then
++      args+=(--set "front_app.app.$i" icon=" " icon.font="$ROW_FONT"
++               icon.background.color=$TRANSPARENT
++               icon.background.height=$REAL_ICON_H
++               icon.background.image="app.$bid"
++               icon.background.image.scale=$REAL_ICON_SCALE
++               icon.background.image.corner_radius=4
++               icon.background.drawing=on)
++    else
++      args+=(--set "front_app.app.$i" icon="$icon_result"
++               icon.font="sketchybar-app-font:Regular:14.0"
++               icon.background.drawing=off)
++    fi
++  done <<< "$LIST"
++  popup_toggle_args
++  if [ "$i" -gt 0 ] && [ "$POP_WAS_OPEN" -eq 0 ]; then
++    sketchybar "${args[@]}" "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++    printf '%s' "$VIS" > "$SIG"
++  else
++    [ "$i" -gt 0 ] || rm -f "$SIG"      # nothing drawn: never claim rows exist
++    sketchybar "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++  fi
++  popup_toggle_after
+   exit 0
+ fi
+ 
+ if [ "$SENDER" = "front_app_switched" ]; then
+   close_all_popups   # clicking another app closes popups
++  source "$CONFIG_DIR/plugins/icon_map_fn.sh"   # only this branch needs the map
+   __icon_map "$INFO"
+-  sketchybar --set "$NAME" label="$INFO" icon="$icon_result"
++  BID=""
++  if real_icon "$INFO" "$icon_result"; then
++    # Same gap as the popup rows, and it matters more here: this pill is the one
++    # thing on the bar that says which app you are in, and switching to an app
++    # the font does not carry left it showing a name and no icon at all.
++    #
++    # $INFO is a name, not a bundle ID, so it takes a lookup (~9ms, paid only on
++    # this branch and only by the apps that need it). Asking by name is right by
++    # construction but does not always answer — Google Chrome comes back empty —
++    # so the frontmost app is the fallback. That is this event's own subject, and
++    # only wrong in the sliver where Launch Services has not caught up yet.
++    bundle_id() { # <lsappinfo subject>
++      local out; out=$(lsappinfo info -only bundleid "$1" 2>/dev/null)
++      out=${out#*\"CFBundleIdentifier\"=\"}; out=${out%%\"*}
++      case "$out" in *.*) printf '%s' "$out" ;; esac
++    }
++    BID=$(bundle_id "$INFO")
++    [ -n "$BID" ] || BID=$(bundle_id "$(lsappinfo front)")
++  fi
++  if [ -n "$BID" ]; then
++    sketchybar --set "$NAME" label="$INFO" icon=" " icon.font="$ROW_FONT" \
++      icon.background.color=$TRANSPARENT icon.background.height=$BAR_ICON_H \
++      icon.background.image="app.$BID" icon.background.image.scale=$BAR_ICON_SCALE \
++      icon.background.image.corner_radius=3 icon.background.drawing=on
++  else
++    sketchybar --set "$NAME" label="$INFO" icon="$icon_result" \
++      icon.font="sketchybar-app-font:Regular:16.0" icon.background.drawing=off
++  fi
+ fi
+diff --git a/config/plugins/github.sh b/config/plugins/github.sh
+index 971edd9..1a10ba3 100755
+--- a/config/plugins/github.sh
++++ b/config/plugins/github.sh
+@@ -3,32 +3,53 @@ source "$CONFIG_DIR/plugins/hover.sh"
+ hover
+ close_popup_on_exit
+ 
++# Every query here goes through `gh`, and every one of them answers with nothing
++# when it is not logged in. The widget read that as "no data" and hid itself, so
++# turning it on in the widgets menu appeared to do nothing at all — the one
++# failure the bar cannot explain is the one where it removes itself. Ask why.
++gh_state() { # -> ok | noauth | missing
++  command -v gh >/dev/null 2>&1 || { echo missing; return; }
++  gh auth status >/dev/null 2>&1 && echo ok || echo noauth
++}
++
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/github.row\..*/' 2>/dev/null
+-  sketchybar --add item github.row.head popup.github \
+-    --set github.row.head icon.drawing=off background.drawing=off label="PRs awaiting your review" \
+-      label.color=$PINK label.font="$HEAD_FONT" label.padding_left=12 label.padding_right=12
+-  i=0
+-  gh search prs --review-requested=@me --state=open --limit 5 --json title,url 2>/dev/null \
+-    | python3 -c "import json,sys; [print(p['url'] + '\t' + p['title'][:48]) for p in json.load(sys.stdin)]" \
+-    | while IFS=$'\t' read -r url title; do
+-    i=$((i + 1))
+-    sketchybar --add item "github.row.$i" popup.github \
+-      --set "github.row.$i" icon=󰊤 icon.color=$CYAN icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=340 \
+-        label="$title" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="open '$url'; sketchybar --set github popup.drawing=off" \
+-      --subscribe "github.row.$i" mouse.entered mouse.exited
+-  done
+-  toggle_popup
++  # One message for the whole popup instead of a --remove (~117ms on its own)
++  # plus one invocation per PR. The rows are read through a process
++  # substitution rather than a pipeline: a `| while` loop runs in a subshell,
++  # where everything pop_row appends to `args` would be thrown away.
++  pop_begin github "$POP_W_WIDE"
++  if [ "$(gh_state)" != ok ]; then
++    pop_head "GitHub · not signed in"
++    pop_row 󰗹 "Run  gh auth login  in a terminal" "" "$ORANGE"
++    pop_row 󰆏 "Copy that command" \
++      "printf 'gh auth login' | pbcopy; sketchybar --set github popup.drawing=off" "$CYAN"
++    pop_open
++    exit 0
++  fi
++  pop_head "PRs awaiting your review"
++  while IFS=$'\t' read -r url title; do
++    [ -n "$url" ] || continue
++    pop_row 󰊤 "$title" "open '$url'; sketchybar --set github popup.drawing=off"
++  done < <(gh search prs --review-requested=@me --state=open --limit 5 --json title,url 2>/dev/null \
++    | python3 -c "import json,sys; [print(p['url'] + '\t' + p['title'][:48]) for p in json.load(sys.stdin)]" 2>/dev/null)
++  pop_empty "nothing awaiting review"
++  pop_open
+   exit 0
+ fi
+ 
+ REV=$(gh search prs --review-requested=@me --state=open --limit 30 --json number -q length 2>/dev/null)
+ MINE=$(gh search prs --author=@me --state=open --limit 30 --json number -q length 2>/dev/null)
+-[ -z "$REV" ] && { sketchybar --set "$NAME" drawing=off; exit 0; }
++if [ -z "$REV" ]; then
++  # Only now is the extra process worth it: an empty answer is either "gh cannot
++  # talk to GitHub", which is worth a pill saying so, or a network blip, which
++  # is not worth changing anything for.
++  case "$(gh_state)" in
++    noauth) sketchybar --set "$NAME" drawing=on label="login" label.color=$ORANGE icon.color=$ORANGE ;;
++    *)      sketchybar --set "$NAME" drawing=off ;;
++  esac
++  exit 0
++fi
+ 
+ COLOR=$WHITE
+ [ "$REV" -gt 0 ] && COLOR=$ORANGE
+-sketchybar --set "$NAME" drawing=on label="${REV}·${MINE:-0}" label.color=$COLOR
++sketchybar --set "$NAME" drawing=on label="${REV}·${MINE:-0}" label.color=$COLOR icon.color=$WHITE
+diff --git a/config/plugins/hover.sh b/config/plugins/hover.sh
+index 50a316b..37c1721 100755
+--- a/config/plugins/hover.sh
++++ b/config/plugins/hover.sh
+@@ -1,16 +1,59 @@
+ #!/bin/bash
+ # shared interactivity helpers · source at top of every plugin.
+ # also loads the active theme palette ($PINK/$CYAN/...) + iconset for all plugins.
++
++# ---- hover fast path -------------------------------------------------------
++# A hover is two colours and one sketchybar call, and the bar fires these
++# continuously as the pointer crosses it — every item, entering and leaving.
++# Reaching them through colors.sh means user_config.sh, uc_ensure and the cache
++# staleness globs on every one, which is most of the delay between the pointer
++# arriving and the border lighting up.
++#
++# colors.sh's own output is a flat file of exports, so read that directly and
++# answer. Anything else (a missing cache, a theme just changed) falls through to
++# the full path below, which rebuilds it.
++#
++# Safe to run before the plugin has said whether it wants hover highlighting:
++# temps.sh and weather.sh are the only plugins that source this file without
++# calling hover(), and neither of their items subscribes to mouse.entered.
++case "$SENDER" in
++  mouse.entered|mouse.exited)
++    _hv_uc="${SKETCHETC_CONFIG:-$HOME/.config/sketchetc}"
++    _hv_cache="${CONFIG_DIR:-$HOME/.config/sketchybar}/.cache/env${_hv_uc//\//_}.sh"
++    if [ -r "$_hv_cache" ]; then
++      . "$_hv_cache"
++      # HOVER_TICKS is the length of the glow, in animation ticks. 8 was a
++      # visible fade on a gesture that wants to feel like the pointer is
++      # dragging the light with it; 4 tracks the pointer instead of trailing it.
++      _hv_anim=(--animate tanh "${SETTING_hover_ticks:-4}")
++      [ "${SETTING_animations:-on}" = "off" ] && _hv_anim=()
++      case "$SENDER" in
++        mouse.entered) sketchybar "${_hv_anim[@]}" --set "$NAME" background.border_color="$PURPLE" ;;
++        *)             sketchybar "${_hv_anim[@]}" --set "$NAME" background.border_color=0x00000000 ;;
++      esac
++      exit 0
++    fi
++    ;;
++esac
++
+ source "$CONFIG_DIR/colors.sh"
+ source "$CONFIG_DIR/plugins/popup_lib.sh"
+ 
+ POPUP_MARKER="${TMPDIR:-/tmp}/sketchybar_open_popup"
++# set by popup_row.sh while the cursor is over a row; click_watch reads it to
++# tell "clicked a row" apart from "clicked away". Cleared whenever popups close,
++# so a missed mouse.exited cannot leave a popup permanently undismissable.
++POPUP_HOVER="${TMPDIR:-/tmp}/sketchybar_popup_hover"
+ 
+-# border glow on hover (wire only to items whose click does something)
++# Border glow on hover (wire only to items whose click does something).
++# Normally the fast path above has already answered and exited; this is what
++# runs the first time after a theme change, while the env cache is rebuilt.
++HOVER_ANIM=("${ANIM_FAST[@]}")
++[ "${SETTING_animations:-on}" = "off" ] || HOVER_ANIM=(--animate tanh "${SETTING_hover_ticks:-4}")
+ hover() {
+   case "$SENDER" in
+-    mouse.entered) sketchybar "${ANIM_FAST[@]}" --set "$NAME" background.border_color=$PURPLE; exit 0 ;;
+-    mouse.exited)  sketchybar "${ANIM_FAST[@]}" --set "$NAME" background.border_color=$TRANSPARENT; exit 0 ;;
++    mouse.entered) sketchybar "${HOVER_ANIM[@]}" --set "$NAME" background.border_color=$PURPLE; exit 0 ;;
++    mouse.exited)  sketchybar "${HOVER_ANIM[@]}" --set "$NAME" background.border_color=$TRANSPARENT; exit 0 ;;
+   esac
+ }
+ 
+@@ -25,28 +68,58 @@ close_popup_on_exit() {
+ # exclusive toggle: close every other popup, then toggle self. The marker file
+ # records "<name> <click-counter-at-open>" so click_watch closes only on clicks
+ # that happen AFTER the popup opened (the opening click can never self-close).
+-toggle_popup() {
+-  # Three sketchybar calls at ~41ms each was most of the delay between clicking
+-  # an item and seeing its popup. They fold into one invocation, and the marker
+-  # is read with the read builtin rather than a cat|awk pipeline.
+-  WAS_OPEN=0 MARKED=""
+-  read -r MARKED _ < "$POPUP_MARKER" 2>/dev/null
+-  [ "$MARKED" = "$NAME" ] && WAS_OPEN=1
+-  rm -f "$POPUP_MARKER"
+-  if [ "$WAS_OPEN" -eq 0 ]; then
+-    sketchybar --set "/.*/" popup.drawing=off \
+-               "${ANIM[@]}" --set "$NAME" icon.y_offset=3 icon.y_offset=0 \
+-               --set "$NAME" popup.drawing=on
+-    read -r _ _ OPEN_CLICKS _ _ _ < <("$CONFIG_DIR/plugins/bin/mouse_info" 2>/dev/null || echo "0 0 0 0 0 0")
+-    echo "$NAME ${OPEN_CLICKS:-0}" > "$POPUP_MARKER"
++#
++# Split into "what to send" and "what to do afterwards" so a plugin that also has
++# rows to build can hand sketchybar both in one message — see pop_open. Three
++# sketchybar calls at ~10ms each was the delay between clicking an item and
++# seeing its popup; a builder now makes exactly one.
++popup_toggle_args() { # -> TOGGLE_ARGS, POP_WAS_OPEN
++  POP_WAS_OPEN=0 MARKED=""
++  # 2>/dev/null first: redirections are applied left to right, so with the input
++  # one leading, "no such file" — the normal state, no popup is open — is printed
++  # before stderr has been silenced.
++  read -r MARKED _ 2>/dev/null < "$POPUP_MARKER"
++  [ "$MARKED" = "$NAME" ] && POP_WAS_OPEN=1
++  rm -f "$POPUP_MARKER" "$POPUP_HOVER"
++  if [ "$POP_WAS_OPEN" -eq 0 ]; then
++    TOGGLE_ARGS=(--set "/.*/" popup.drawing=off
++                 "${ANIM[@]}" --set "$NAME" icon.y_offset=3 icon.y_offset=0
++                 --set "$NAME" popup.drawing=on)
+   else
+-    sketchybar --set "/.*/" popup.drawing=off
++    TOGGLE_ARGS=(--set "/.*/" popup.drawing=off)
+   fi
+ }
+ 
++# Runs after the popup is on screen, so nothing here is on the visible path.
++popup_toggle_after() {
++  [ "$POP_WAS_OPEN" -eq 0 ] || return 0
++  # mouse_info is an AppKit process: ~85ms of framework load to read one
++  # integer, and it ran on every popup open *after* the popup was already
++  # drawn — so it bought nothing visible and held the event script open for
++  # the duration. Detached, it only has to land before click_watch's next
++  # 1s tick. The name goes down synchronously so click_watch always knows
++  # which popup is open; until the baseline arrives it reads as "no clicks
++  # seen yet", which is exactly the state we want in that window.
++  echo "$NAME" > "$POPUP_MARKER"
++  {
++    read -r _ _ OPEN_CLICKS _ _ _ < <("$CONFIG_DIR/plugins/bin/mouse_info" 2>/dev/null || echo "0 0 0 0 0 0")
++    # a faster second click may already have opened a different popup: never
++    # stamp a baseline onto someone else's marker
++    read -r CUR _ < "$POPUP_MARKER" 2>/dev/null
++    [ "$CUR" = "$NAME" ] && echo "$NAME ${OPEN_CLICKS:-0}" > "$POPUP_MARKER"
++  } >/dev/null 2>&1 &
++}
++
++# for callers with nothing to build; builders use pop_open instead
++toggle_popup() {
++  popup_toggle_args
++  sketchybar "${TOGGLE_ARGS[@]}"
++  popup_toggle_after
++}
++
+ close_all_popups() {
+   sketchybar --set "/.*/" popup.drawing=off
+-  rm -f "$POPUP_MARKER"
++  rm -f "$POPUP_MARKER" "$POPUP_HOVER"
+ }
+ 
+ # human-readable size from a KB value: 823K · 12.4M · 1.2G · 1.1T
+@@ -58,7 +131,3 @@ human_kb() {
+     else                      printf "%dK", k
+   }'
+ }
+-
+-# standard styling for dynamic popup rows
+-ROW_FONT="JetBrainsMono Nerd Font:Regular:12.0"
+-HEAD_FONT="JetBrainsMono Nerd Font:Bold:13.0"
+diff --git a/config/plugins/journal.sh b/config/plugins/journal.sh
+index e1c46f4..163a4c7 100755
+--- a/config/plugins/journal.sh
++++ b/config/plugins/journal.sh
+@@ -5,39 +5,54 @@ close_popup_on_exit
+ source "$CONFIG_DIR/plugins/journal_lib.sh"
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/journal.row\..*/' 2>/dev/null
++  # Nine sketchybar invocations at ~64ms of IPC each, all before the popup was
++  # drawn. add_jrow now appends to one argument list issued once at the end.
++  # Hidden and reused, not removed and rebuilt: a `--remove` costs ~117ms inside
++  # sketchybar whether or not its regex matches, and re-adding an existing name
++  # is free. This popup keeps its rows named — they are a fixed menu, and the
++  # accordion below addresses journal.row.copy_* by name.
++  args=(--set '/journal\.row\..*/' drawing=off)
+   add_jrow() { # name icon label cmd [hidden]
+-    sketchybar --add item "journal.row.$1" popup.journal \
+-      --set "journal.row.$1" icon="$2" icon.color=$CYAN icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280 \
+-        label="$3" label.font="$ROW_FONT" label.padding_right=12 \
+-        ${5:+drawing=off icon.padding_left=22} \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="$CONFIG_DIR/plugins/journal_actions.sh $4; sketchybar --set journal popup.drawing=off" \
+-      --subscribe "journal.row.$1" mouse.entered mouse.exited
++    args+=(--add item "journal.row.$1" popup.journal
++           --set "journal.row.$1" drawing=on icon="$2" icon.color=$CYAN icon.padding_left=10
++             background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280
++             label="$3" label.font="$ROW_FONT" label.padding_right=12
++             ${5:+drawing=off icon.padding_left=22}
++             script="$CONFIG_DIR/plugins/popup_row.sh"
++             click_script="$CONFIG_DIR/plugins/journal_actions.sh $4; sketchybar --set journal popup.drawing=off"
++           --subscribe "journal.row.$1" mouse.entered mouse.exited)
+   }
+-  sketchybar --add item journal.row.head popup.journal \
+-    --set journal.row.head icon.drawing=off background.drawing=off \
+-      label="Journal · $([ -f "$(jfile_for "$(jtarget_date)")" ] && echo 'up to date ✓' || echo "$(jtarget_date) open")" \
+-      label.color=$PINK label.font="$HEAD_FONT" label.padding_left=12 label.padding_right=12
+-  if [ -z "$(jroot)" ]; then
++  JROOT=$(jroot)                     # each of these forks; called once, not thrice
++  JTARGET=$(jtarget_date)
++  [ -f "$(jfile_for "$JTARGET")" ] && JSTATE='up to date ✓' || JSTATE="$JTARGET open"
++  args+=(--add item journal.row.head popup.journal
++         --set journal.row.head drawing=on icon.drawing=off background.drawing=off
++           label="Journal · $JSTATE"
++           label.color=$PINK label.font="$HEAD_FONT" label.padding_left=12 label.padding_right=12)
++  if [ -z "$JROOT" ]; then
+     add_jrow setup 󰒓 "Choose data folder…" setup
+   else
+     add_jrow open 󱓧 "Open journal" open
+-    sketchybar --add item journal.row.copyhead popup.journal \
+-      --set journal.row.copyhead icon=󰆏 icon.color=$CYAN icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280 \
+-        label="Copy…" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="$CONFIG_DIR/plugins/journal_accordion.sh" \
+-      --subscribe journal.row.copyhead mouse.entered mouse.exited
++    args+=(--add item journal.row.copyhead popup.journal
++           --set journal.row.copyhead drawing=on icon=󰆏 icon.color=$CYAN icon.padding_left=10
++             background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280
++             label="Copy…" label.font="$ROW_FONT" label.padding_right=12
++             script="$CONFIG_DIR/plugins/popup_row.sh"
++             click_script="$CONFIG_DIR/plugins/journal_accordion.sh"
++           --subscribe journal.row.copyhead mouse.entered mouse.exited)
+     for r in day week month year; do
+       add_jrow "copy_$r" 󰧟 "$r" "copy $r" hidden
+     done
+     add_jrow verify 󰄬 "Verify audit chain" verify
+     add_jrow reset  󰦛 "Reset settings…" reset
+   fi
+-  toggle_popup
++  popup_toggle_args
++  if [ "$POP_WAS_OPEN" -eq 0 ]; then
++    sketchybar "${args[@]}" "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++  else
++    sketchybar "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++  fi
++  popup_toggle_after
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/network.sh b/config/plugins/network.sh
+index eedd5f2..92db433 100755
+--- a/config/plugins/network.sh
++++ b/config/plugins/network.sh
+@@ -6,18 +6,37 @@ close_popup_on_exit
+ 
+ STATE="${TMPDIR:-/tmp}/sketchybar_net"
+ 
++# nettop needs a full sampling interval before it prints anything: measured at
++# ~5.0s on this machine, and it was on the click path, so opening this popup
++# froze the click for five seconds. It is now sampled in the background and the
++# popup draws instantly from the last snapshot.
++TALKERS="$CONFIG_DIR/.cache/net_talkers"
++TALKERS_LOCK="$CONFIG_DIR/.cache/net_talkers.lock"
++
++net_sample_bg() { # refresh the snapshot unless a sample is already in flight
++  mkdir -p "$CONFIG_DIR/.cache" 2>/dev/null
++  mkdir "$TALKERS_LOCK" 2>/dev/null || return 0    # mkdir is the atomic test-and-set
++  {
++    nettop -P -x -L 1 2>/dev/null \
++      | awk -F, 'NR>1 && $5+$6 > 0 {split($2,a,"."); printf "%s %d\n", a[1], ($5+$6)/1024}' \
++      | sort -k2 -rn | head -5 > "$TALKERS.tmp" 2>/dev/null \
++      && mv "$TALKERS.tmp" "$TALKERS" 2>/dev/null
++    rmdir "$TALKERS_LOCK" 2>/dev/null
++  } >/dev/null 2>&1 &
++}
++
+ if [ "$SENDER" = "mouse.clicked" ]; then
++  net_sample_bg          # this open pays nothing; it refreshes for the next one
+   pop_begin network "$POP_W_WIDE"
+   pop_head "Top talkers"
+-  i=0
+-  while read -r proc kb; do
+-    [ -n "$proc" ] || continue
+-    i=$((i + 1))
+-    pop_row "t$i" 󰀂 "$(printf '%-20.20s %8s' "$proc" "$(human_kb "$kb")")" "" "$CYAN"
+-  done < <(nettop -P -x -L 1 2>/dev/null | awk -F, 'NR>1 && $5+$6 > 0 {split($2,a,"."); printf "%s %d\n", a[1], ($5+$6)/1024}' | sort -k2 -rn | head -5)
+-  pop_empty "no traffic right now"
+-  pop_end
+-  toggle_popup
++  if [ -s "$TALKERS" ]; then
++    while read -r proc kb; do
++      [ -n "$proc" ] || continue
++      pop_row 󰀂 "$(printf '%-20.20s %8s' "$proc" "$(human_kb "$kb")")" "" "$CYAN"
++    done < "$TALKERS"
++  fi
++  pop_empty "sampling…"   # only shows before the first sample has ever landed
++  pop_open
+   exit 0
+ fi
+ 
+@@ -27,6 +46,15 @@ read -r PIB POB PT < <(cat "$STATE" 2>/dev/null || echo "$IB $OB $NOW")
+ echo "$IB $OB $NOW" > "$STATE"
+ DT=$((NOW - PT)); [ "$DT" -lt 1 ] && DT=1
+ 
++# Keep the talkers snapshot warm from the 2s tick, so a popup opened cold still
++# shows something recent. NOW is already in hand, so the age check costs no
++# extra process, and the lock in net_sample_bg keeps overlapping samples out.
++read -r LAST_SAMPLE 2>/dev/null < "$TALKERS.at"   # silence first: the file is absent until the first sample
++if [ $(( NOW - ${LAST_SAMPLE:-0} )) -ge 30 ]; then
++  echo "$NOW" > "$TALKERS.at" 2>/dev/null
++  net_sample_bg
++fi
++
+ DOWN=$(human_kb $(( (IB - PIB) / DT / 1024 )))
+ UP=$(human_kb $(( (OB - POB) / DT / 1024 )))
+ 
+diff --git a/config/plugins/pomodoro.sh b/config/plugins/pomodoro.sh
+index 2575d27..570f387 100755
+--- a/config/plugins/pomodoro.sh
++++ b/config/plugins/pomodoro.sh
+@@ -10,15 +10,27 @@ if [ "$SENDER" = "mouse.clicked" ]; then
+     rm -f "$STATE" "$SNAP"
+   else
+     echo $(( $(date +%s) + 1500 )) > "$STATE"   # 25 min
+-    # snapshot activity counters + PRs for aura scoring at completion
+-    read -r _ _ CLICKS _ _ KEYS < <("$CONFIG_DIR/plugins/bin/mouse_info")
+-    PRS=$(gh search prs --author=@me --created="$(date +%Y-%m-%d)" --json number -q length 2>/dev/null || echo 0)
+-    echo "$KEYS $CLICKS ${PRS:-0}" > "$SNAP"
++    sketchybar --set "$NAME" update_freq=1       # start ticking; idle it is 0
++    # Snapshot activity counters + PRs for aura scoring at completion. Detached:
++    # mouse_info is ~85ms of AppKit and `gh search prs` is a network round trip
++    # that can take seconds or hang on a bad connection — none of which the
++    # click that starts a timer should be waiting on. The snapshot is read 25
++    # minutes later, so landing a moment late costs nothing.
++    {
++      read -r _ _ CLICKS _ _ KEYS < <("$CONFIG_DIR/plugins/bin/mouse_info")
++      PRS=$(gh search prs --author=@me --created="$(date +%Y-%m-%d)" --json number -q length 2>/dev/null || echo 0)
++      echo "$KEYS $CLICKS ${PRS:-0}" > "$SNAP"
++    } >/dev/null 2>&1 &
+   fi
+ fi
+ 
++# The tick only exists to count down, so it is switched off while idle rather
++# than left running to repaint an unchanged icon every second. update_freq=0
++# stops the timer without touching mouse subscriptions, so a click still starts
++# one. See items/pomodoro.sh for the matching state at load.
+ if [ ! -f "$STATE" ]; then
+-  sketchybar --set "$NAME" icon=$ICON_POMO icon.color=$WHITE label.drawing=off width=dynamic
++  sketchybar --set "$NAME" icon=$ICON_POMO icon.color=$WHITE label.drawing=off \
++    width=dynamic update_freq=0
+   exit 0
+ fi
+ 
+@@ -26,7 +38,8 @@ REM=$(( $(cat "$STATE") - $(date +%s) ))
+ if [ "$REM" -le 0 ]; then
+   rm -f "$STATE"
+   "$CONFIG_DIR/plugins/notify.sh" pomodoro "Pomodoro" "25 minutes done · take a break"
+-  sketchybar --set "$NAME" icon=$ICON_POMO icon.color=$WHITE label.drawing=off width=dynamic
++  sketchybar --set "$NAME" icon=$ICON_POMO icon.color=$WHITE label.drawing=off \
++    width=dynamic update_freq=0
+ 
+   # ---- aura scoring for this pomodoro ----
+   source "$CONFIG_DIR/plugins/aura_lib.sh"
+diff --git a/config/plugins/popup_lib.sh b/config/plugins/popup_lib.sh
+old mode 100644
+new mode 100755
+index e0377be..d4bf2a2
+--- a/config/plugins/popup_lib.sh
++++ b/config/plugins/popup_lib.sh
+@@ -5,16 +5,15 @@
+ # different row widths (340, 300, 280, 260, 250, 240, 225, 220, 200, 190) and
+ # three different header colours across popups that are meant to read as one
+ # product. These helpers are the whole vocabulary: a header, a row, an aligned
+-# key/value row, and an empty state.
++# key/value row, a plain content line, an image row, and an empty state.
+ #
+-# Usage — accumulate into `args`, then issue ONE sketchybar call. Each call costs
+-# ~41ms of IPC, so a row-at-a-time popup spent a third of a second before drawing:
++# Usage — accumulate into `args`, then open with ONE sketchybar call:
+ #
+ #   pop_begin clipboard
+ #   pop_head  "Clipboard"
+-#   pop_row   entry1 "$ICON_CLIP" "some text" "paste.sh 'x'"
++#   pop_row   "$ICON_CLIP" "some text" "paste.sh 'x'"
+ #   pop_empty "nothing copied yet"
+-#   pop_end
++#   pop_open
+ 
+ # One motion vocabulary. Six ad-hoc curve/duration pairs were in use (sin 12,
+ # sin 15, sin 20, tanh 8, tanh 10, tanh 30), which is why nothing felt like it
+@@ -39,64 +38,140 @@ POP_RADIUS=6
+ POP_PAD_L=12
+ POP_PAD_R=12
+ 
+-pop_begin() { # <item>  — start a popup, clearing whatever it held before
++# standard styling for dynamic popup rows
++ROW_FONT="JetBrainsMono Nerd Font:Regular:12.0"
++ROW_ICON_FONT="JetBrainsMono Nerd Font:Bold:15.0"
++HEAD_FONT="JetBrainsMono Nerd Font:Bold:13.0"
++
++# ---- the row pool ----------------------------------------------------------
++# Rows are recycled, never destroyed. Measured against sketchybar v2.24: a
++# `--set` costs ~10ms for the whole message no matter how many rows or
++# properties it carries, an `--add` of ten fresh rows costs ~12ms — but a single
++# `--remove` costs ~117ms, and it costs that even when its regex matches
++# nothing. Tearing the rows down and rebuilding them was therefore 107ms of the
++# ~200ms between clicking an item and seeing its popup, spent on the one call
++# that produced nothing.
++#
++# So pop_begin hides every row this popup owns instead of removing them, each
++# builder call claims the next slot, and slots the content no longer needs stay
++# hidden until some later open wants them back. Re-adding a name that already
++# exists is a no-op, so the same message works on a cold bar and a warm one.
++#
++# Slots are numbered rather than named after their content because sketchybar
++# places a popup child at creation time and gives no way to move one afterwards
++# (--reorder and --move only touch bar items). A name that came and went with
++# the content — one row per dev server, one per running agent — would be created
++# on the open that first needed it and then sit in that position forever, so a
++# popup whose row count changes would come back scrambled.
++pop_begin() { # <item> [width]
+   POP_ITEM="$1"
+   POP_WIDTH="${2:-$POP_W}"
+-  args=(--remove "/${POP_ITEM}\.row\..*/")
++  args=(--set "/${POP_ITEM}\.row\..*/" drawing=off)
+   POP_N=0
+   POP_ROWS=0
+ }
+ 
++# Claim the next slot and hand it back blank. A recycled slot is whatever it was
++# last time — a header, a clickable row, a clipboard thumbnail, a row the pointer
++# left a hover border on — so the reset names every property any builder below
++# can set, rather than trusting a diff. It is all one message; the difference
++# between resetting four properties and resetting twenty is not measurable.
++#
++# `background.drawing=off` goes *after* the colours: setting background.color
++# turns the background back on by itself, so switching those two lines around
++# gives every header and every static row a background it never asked for.
++_pop_slot() {
++  POP_N=$((POP_N + 1))
++  POP_CUR="${POP_ITEM}.row.$POP_N"
++  args+=(--add item "$POP_CUR" "popup.${POP_ITEM}"
++         --set "$POP_CUR" drawing=on
++           icon= icon.drawing=on icon.color=$CYAN icon.font="$ROW_ICON_FONT"
++           icon.width=dynamic icon.padding_left=$POP_PAD_L icon.padding_right=8
++           icon.background.drawing=off
++           label= label.color=$WHITE label.font="$ROW_FONT"
++           label.padding_left=0 label.padding_right=$POP_PAD_R
++           background.color=$TRANSPARENT background.corner_radius=$POP_RADIUS
++           background.border_color=$TRANSPARENT
++           background.drawing=off
++           width=dynamic script= click_script=)
++}
++
+ pop_head() { # <title>
+-  args+=(--add item "${POP_ITEM}.row.head" "popup.${POP_ITEM}"
+-         --set "${POP_ITEM}.row.head" icon.drawing=off background.drawing=off
++  _pop_slot
++  args+=(--set "$POP_CUR" icon.drawing=off
+            label="$1" label.color=$PINK label.font="$HEAD_FONT"
+-           label.padding_left=$POP_PAD_L label.padding_right=$POP_PAD_R)
++           label.padding_left=$POP_PAD_L)
+ }
+ 
+ # A plain row. Passing a click script makes it interactive: hover highlight and
+ # pointer feedback come with it, so an actionable row always looks actionable and
+ # a static one never pretends to be.
+-pop_row() { # <name> <icon> <label> [click_script] [icon_colour]
+-  POP_N=$((POP_N + 1)); POP_ROWS=$((POP_ROWS + 1))
+-  local n="${POP_ITEM}.row.$1" ico="$2" label="$3" click="$4" col="${5:-$CYAN}"
+-  args+=(--add item "$n" "popup.${POP_ITEM}"
+-         --set "$n" icon="$ico" icon.color="$col" icon.padding_left=$POP_PAD_L icon.padding_right=8
+-           label="$label" label.font="$ROW_FONT" label.padding_right=$POP_PAD_R
+-           width=$POP_WIDTH)
+-  if [ -n "$click" ]; then
+-    args+=(--set "$n" background.drawing=on background.color=$TRANSPARENT
+-             background.corner_radius=$POP_RADIUS
+-             script="$CONFIG_DIR/plugins/popup_row.sh"
+-             click_script="$click"
+-           --subscribe "$n" mouse.entered mouse.exited)
+-  else
+-    args+=(--set "$n" background.drawing=off)
+-  fi
++pop_row() { # <icon> <label> [click_script] [icon_colour]
++  POP_ROWS=$((POP_ROWS + 1))
++  _pop_slot
++  args+=(--set "$POP_CUR" icon="$1" icon.color="${4:-$CYAN}" label="$2" width=$POP_WIDTH)
++  [ -n "$3" ] || return 0
++  args+=(--set "$POP_CUR" background.drawing=on
++           script="$CONFIG_DIR/plugins/popup_row.sh" click_script="$3"
++         --subscribe "$POP_CUR" mouse.entered mouse.exited)
+ }
+ 
+ # Key on the left, value right-aligned. A popup item *is* a row, so the column
+ # comes from the text: the row font is monospace, so printf padding lines up.
+-pop_kv() { # <name> <icon> <key> <value> [icon_colour]
+-  pop_row "$1" "$2" "$(printf '%-13s %8s' "$3" "$4")" "" "${5:-$CYAN}"
++pop_kv() { # <icon> <key> <value> [icon_colour]
++  pop_row "$1" "$(printf '%-13s %8s' "$2" "$3")" "" "${4:-$CYAN}"
++}
++
++# A content line with no icon: the "top N processes" lists, where the icon column
++# would only push the numbers around.
++pop_text() { # <label>
++  POP_ROWS=$((POP_ROWS + 1))
++  _pop_slot
++  args+=(--set "$POP_CUR" icon.drawing=off label="$1" label.padding_left=$POP_PAD_L)
++}
++
++# A row whose icon column is a thumbnail (clipboard images).
++pop_image() { # <image path> <scale> <label> <click_script>
++  POP_ROWS=$((POP_ROWS + 1))
++  _pop_slot
++  args+=(--set "$POP_CUR" icon=" " icon.width=72 icon.padding_left=10 icon.padding_right=6
++           icon.background.drawing=on icon.background.height=36
++           icon.background.color=$TRANSPARENT icon.background.image="$1"
++           icon.background.image.scale="$2" icon.background.image.corner_radius=4
++           label="$3" width=$POP_WIDTH
++           background.drawing=on
++           script="$CONFIG_DIR/plugins/popup_row.sh" click_script="$4"
++         --subscribe "$POP_CUR" mouse.entered mouse.exited)
+ }
+ 
+ pop_empty() { # <text> — only draws when nothing else did
+   [ "$POP_ROWS" -gt 0 ] && return 0
+-  POP_N=$((POP_N + 1))
+-  args+=(--add item "${POP_ITEM}.row.empty" "popup.${POP_ITEM}"
+-         --set "${POP_ITEM}.row.empty" icon.drawing=off background.drawing=off
+-           label="$1" label.color=$PURPLE label.font="$ROW_FONT"
+-           label.padding_left=$POP_PAD_L label.padding_right=$POP_PAD_R
++  _pop_slot
++  args+=(--set "$POP_CUR" icon.drawing=off
++           label="$1" label.color=$PURPLE label.padding_left=$POP_PAD_L
+            width=$POP_WIDTH)
+ }
+ 
+ # A quieter row for hints and shortcuts, so guidance never competes with content
+ pop_hint() { # <text>
+-  args+=(--add item "${POP_ITEM}.row.zz_hint" "popup.${POP_ITEM}"
+-         --set "${POP_ITEM}.row.zz_hint" icon.drawing=off background.drawing=off
+-           label="$1" label.color=$PURPLE label.font="$ROW_FONT"
+-           label.padding_left=$POP_PAD_L label.padding_right=$POP_PAD_R)
++  _pop_slot
++  args+=(--set "$POP_CUR" icon.drawing=off
++           label="$1" label.color=$PURPLE label.padding_left=$POP_PAD_L)
+ }
+ 
+-pop_end() { sketchybar "${args[@]}" 2>/dev/null; }
++# Build and open in one message. The rows and the `popup.drawing=on` were two
++# invocations, and the second one queued behind the first inside the bar; folded
++# together they are one ~10ms round trip. On a click that closes the popup the
++# rows are dropped entirely — the next open rebuilds them anyway.
++#
++# stdout is swallowed along with stderr: re-adding a slot that is already there
++# is the normal case, and the client says so every single time.
++pop_open() {
++  popup_toggle_args
++  if [ "$POP_WAS_OPEN" -eq 0 ]; then
++    sketchybar "${args[@]}" "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++  else
++    sketchybar "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++  fi
++  popup_toggle_after
++}
+diff --git a/config/plugins/popup_row.sh b/config/plugins/popup_row.sh
+index e922444..e2b5790 100755
+--- a/config/plugins/popup_row.sh
++++ b/config/plugins/popup_row.sh
+@@ -1,7 +1,16 @@
+ #!/bin/bash
+ # hover highlight for popup menu rows: color swap on an always-drawn background
+ source "$CONFIG_DIR/colors.sh"
++
++# Also the "is the cursor inside the popup" signal for click_watch. It closes on
++# any click below the bar, which was tolerable while that took up to a second to
++# notice — now that it reacts in ~40ms, a click on a row that deliberately keeps
++# the popup open (the fullscreen-guard toggle, the journal accordion) would be
++# snapped shut before the row's own script finished. A row under the cursor owns
++# the click; only clicks with no row under them mean "dismiss".
++INSIDE="${TMPDIR:-/tmp}/sketchybar_popup_hover"
++
+ case "$SENDER" in
+-  mouse.entered) sketchybar --set "$NAME" background.color=$ITEM_BG_COLOR ;;
+-  mouse.exited)  sketchybar --set "$NAME" background.color=$TRANSPARENT ;;
++  mouse.entered) sketchybar --set "$NAME" background.color=$ITEM_BG_COLOR; : > "$INSIDE" ;;
++  mouse.exited)  sketchybar --set "$NAME" background.color=$TRANSPARENT; rm -f "$INSIDE" ;;
+ esac
+diff --git a/config/plugins/ports.sh b/config/plugins/ports.sh
+index 8228e2a..ad78715 100755
+--- a/config/plugins/ports.sh
++++ b/config/plugins/ports.sh
+@@ -3,33 +3,41 @@ source "$CONFIG_DIR/plugins/hover.sh"
+ hover
+ close_popup_on_exit
+ 
+-# every user listener in the dev range (1024-9999), minus macOS system noise;
+-# deduped by port (IPv4/IPv6 double entries)
++# Every user listener in the dev range (1024-9999), minus macOS system noise;
++# deduped by port (IPv4/IPv6 double entries).
++#
++# netstat, not lsof: identical output here, 8ms against 72ms, on a widget that
++# polls every 5 seconds. lsof was also doing the ownership filtering implicitly
++# by only showing what this user can see — netstat shows root's listeners too,
++# so `kill -0` puts that back. It is a shell builtin, so the check costs no
++# process, and "can I signal it" is exactly the right question for a list whose
++# rows are click-to-kill.
+ listeners() {
+-  lsof -iTCP -sTCP:LISTEN -P -n 2>/dev/null \
+-    | awk '$1 !~ /^(ControlCe|rapportd|sharingd|AirPlay|mDNSRespo|identitys|launchd)/ {
+-        split($9, a, ":"); p = a[length(a)]
+-        if (p >= 1024 && p <= 9999 && !seen[p]++) print p, $2, $1
+-      }' | sort -un
++  local port pid comm
++  while read -r port pid comm; do
++    [ -n "$port" ] || continue
++    kill -0 "$pid" 2>/dev/null || continue
++    printf '%s %s %s\n' "$port" "$pid" "$comm"
++  done < <(netstat -anv -p tcp 2>/dev/null | awk '$6 == "LISTEN" {
++      split($11, w, ":")                       # process:pid column
++      if (w[1] ~ /^(ControlCe|rapportd|sharingd|AirPlay|mDNSRespo|identitys|launchd)/) next
++      n = split($4, a, "."); p = a[n]          # port is after the last dot
++      if (p >= 1024 && p <= 9999 && !seen[p]++) printf "%s %s %s\n", p, w[2], w[1]
++    }' | sort -un)
+ }
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/ports.row\..*/' 2>/dev/null
+-  sketchybar --add item ports.row.head popup.ports \
+-    --set ports.row.head icon.drawing=off background.drawing=off label="Dev servers (click to kill)" \
+-      label.color=$CYAN label.font="$HEAD_FONT" label.padding_left=12 label.padding_right=12
+-  i=0
+-  listeners | while read -r port pid comm; do
+-    i=$((i + 1))
+-    sketchybar --add item "ports.row.$i" popup.ports \
+-      --set "ports.row.$i" icon=$ICON_PORTS icon.color=$ORANGE icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 $POP_W_WIDE \
+-        label=":$port · $comm (pid $pid)" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="kill $pid && $CONFIG_DIR/plugins/notify.sh ports ports 'Dev servers' 'Stopped $comm on port $port'; sketchybar --set ports popup.drawing=off" \
+-      --subscribe "ports.row.$i" mouse.entered mouse.exited
+-  done
+-  toggle_popup
++  # One invocation for the whole popup — rows, and the open itself.
++  pop_begin ports "$POP_W_WIDE"
++  pop_head "Dev servers (click to kill)"
++  while read -r port pid comm; do
++    [ -n "$port" ] || continue
++    pop_row "$ICON_PORTS" ":$port · $comm (pid $pid)" \
++      "kill $pid && $CONFIG_DIR/plugins/notify.sh ports ports 'Dev servers' 'Stopped $comm on port $port'; sketchybar --set ports popup.drawing=off" \
++      "$ORANGE"
++  done < <(listeners)
++  pop_empty "nothing listening"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/ram.sh b/config/plugins/ram.sh
+index 53d76ed..7affa61 100755
+--- a/config/plugins/ram.sh
++++ b/config/plugins/ram.sh
+@@ -4,28 +4,19 @@ hover
+ close_popup_on_exit
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/ram.top\..*/' 2>/dev/null
+-  sketchybar --add item ram.top.head popup.ram \
+-    --set ram.top.head icon.drawing=off background.drawing=off label="Top memory" \
+-      label.color=$PINK label.font="$HEAD_FONT" \
+-      label.padding_left=12 label.padding_right=12
+-  i=0
+-  ps -amcxo rss=,comm= | head -5 | while read -r rss comm; do
+-    i=$((i + 1))
+-    sketchybar --add item "ram.top.$i" popup.ram \
+-      --set "ram.top.$i" icon.drawing=off background.drawing=off \
+-        label="$(printf '%-18.18s %7s' "$(basename "$comm")" "$(human_kb "$rss")")" \
+-        label.font="$ROW_FONT" label.padding_left=12 label.padding_right=12
+-  done
+-  sketchybar --add item ram.top.clear popup.ram \
+-    --set ram.top.clear icon=$ICON_CLEAN icon.color=$PINK icon.padding_left=12 \
+-      background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280 \
+-      label="Clear RAM" label.color=$PINK \
+-      label.font="JetBrainsMono Nerd Font:Bold:12.0" label.padding_right=12 \
+-      script="$CONFIG_DIR/plugins/popup_row.sh" \
+-      click_script="sketchybar --set ram popup.drawing=off; $CONFIG_DIR/plugins/ram_reclaim.sh &" \
+-    --subscribe ram.top.clear mouse.entered mouse.exited
+-  toggle_popup
++  # One sketchybar invocation for the whole popup. Seven sequential --add calls
++  # at ~64ms of IPC each is most of half a second spent building a popup that is
++  # not on screen yet. Same reason popup_lib exists; this builder predates it.
++  pop_begin ram "$POP_W"
++  pop_head "Top memory"
++  while read -r rss comm; do
++    [ -n "$rss" ] || continue
++    # ${comm##*/} instead of basename: one spawn per row, five rows, every open
++    pop_text "$(printf '%-18.18s %7s' "${comm##*/}" "$(human_kb "$rss")")"
++  done < <(ps -amcxo rss=,comm= | head -5)
++  pop_row "$ICON_CLEAN" "Clear RAM" \
++    "sketchybar --set ram popup.drawing=off; $CONFIG_DIR/plugins/ram_reclaim.sh &" "$PINK"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/shelf.sh b/config/plugins/shelf.sh
+index 56d536c..8b3c04f 100755
+--- a/config/plugins/shelf.sh
++++ b/config/plugins/shelf.sh
+@@ -7,7 +7,14 @@ source "$CONFIG_DIR/plugins/storage_lib.sh"
+ LIST="$(data_dir)/shelf/list.txt"
+ mkdir -p "$(dirname "$LIST")" 2>/dev/null
+ 
+-count() { [ -f "$LIST" ] && grep -c . "$LIST" 2>/dev/null || echo 0; }
++# `grep -c .` prints 0 AND exits 1 when nothing matches, so the `||` fired on
++# top of it and the function returned two lines — "0\n0" — which every caller
++# then fed to `[ -gt ]` for an "integer expression expected" on stderr each tick.
++count() {
++  local n=0
++  [ -f "$LIST" ] && n=$(grep -c . "$LIST" 2>/dev/null)
++  printf '%s' "${n:-0}"
++}
+ 
+ if [ "$SENDER" = "mouse.clicked" ] || [ "$SENDER" = "shelf_clicked" ]; then
+   # one window at a time: a second click closes the one that is open
+diff --git a/config/plugins/switches.sh b/config/plugins/switches.sh
+index dddc35d..83c284e 100755
+--- a/config/plugins/switches.sh
++++ b/config/plugins/switches.sh
+@@ -5,29 +5,26 @@ hover
+ close_popup_on_exit
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+-  sketchybar --remove '/switches.row\..*/' 2>/dev/null
+-  row() { # name icon label cmd
+-    sketchybar --add item "switches.row.$1" popup.switches \
+-      --set "switches.row.$1" icon="$2" icon.color=$CYAN icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=$POP_W \
+-        label="$3" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="$4; sketchybar --set switches popup.drawing=off" \
+-      --subscribe "switches.row.$1" mouse.entered mouse.exited
++  # Was one sketchybar invocation per row on top of a `--remove` that costs
++  # ~117ms on its own. popup_lib pools the rows and sends the whole popup, and
++  # the open itself, as one message.
++  row() { # icon label cmd
++    pop_row "$1" "$2" "$3; sketchybar --set switches popup.drawing=off"
+   }
+   # `defaults read -g AppleInterfaceStyle` answers this in ~5ms; the equivalent
+   # osascript measured ~275ms and this runs on every popup open
+   DARK=false
+   [ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" = "Dark" ] && DARK=true
+   DESK=$(defaults read com.apple.finder CreateDesktop 2>/dev/null)
+-  row dark 󰔎 "$([ "$DARK" = "true" ] && echo 'Switch to light mode' || echo 'Switch to dark mode')" \
++  pop_begin switches "$POP_W"
++  row 󰔎 "$([ "$DARK" = "true" ] && echo 'Switch to light mode' || echo 'Switch to dark mode')" \
+     "osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode'"
+-  row desk 󰇄 "$([ "$DESK" = "0" ] || [ "$DESK" = "false" ] && echo 'Show desktop icons' || echo 'Hide desktop icons')" \
++  row 󰇄 "$([ "$DESK" = "0" ] || [ "$DESK" = "false" ] && echo 'Show desktop icons' || echo 'Hide desktop icons')" \
+     "CUR=\$(defaults read com.apple.finder CreateDesktop 2>/dev/null); if [ \"\$CUR\" = \"0\" ] || [ \"\$CUR\" = \"false\" ]; then defaults write com.apple.finder CreateDesktop -bool true; else defaults write com.apple.finder CreateDesktop -bool false; fi; killall Finder"
+-  row trash 󰩹 "Empty Trash" \
++  row 󰩹 "Empty Trash" \
+     "osascript -e 'display dialog \"Empty the Trash?\" buttons {\"Cancel\",\"Empty\"} default button \"Cancel\"' | grep -q Empty && osascript -e 'tell application \"Finder\" to empty trash' && $CONFIG_DIR/plugins/notify.sh toggles Switches 'Trash emptied'"
+-  row saver 󱄄 "Start screensaver" "open -a ScreenSaverEngine"
+-  toggle_popup
++  row 󱄄 "Start screensaver" "open -a ScreenSaverEngine"
++  pop_open
+   exit 0
+ fi
+ exit 0
+diff --git a/config/plugins/update_check.sh b/config/plugins/update_check.sh
+index 516586b..ba8f161 100755
+--- a/config/plugins/update_check.sh
++++ b/config/plugins/update_check.sh
+@@ -17,24 +17,17 @@ git -C "$APP" rev-parse --git-dir >/dev/null 2>&1 || { sketchybar --set "$NAME"
+ 
+ if [ "$SENDER" = "mouse.clicked" ]; then
+   read -r BEHIND LOCAL REMOTE < <(cat "$STATE" 2>/dev/null || echo "0 - -")
+-  sketchybar --remove '/updater.row\..*/' 2>/dev/null
+-  sketchybar --add item updater.row.head popup.updater \
+-    --set updater.row.head icon.drawing=off background.drawing=off \
+-      label="Update available · $BEHIND commit(s)" label.color=$PINK label.font="$HEAD_FONT" \
+-      label.padding_left=12 label.padding_right=12
+-  row() { # name icon label cmd
+-    sketchybar --add item "updater.row.$1" popup.updater \
+-      --set "updater.row.$1" icon="$2" icon.color=$CYAN icon.padding_left=10 \
+-        background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=280 \
+-        label="$3" label.font="$ROW_FONT" label.padding_right=12 \
+-        script="$CONFIG_DIR/plugins/popup_row.sh" \
+-        click_script="$4; sketchybar --set updater popup.drawing=off" \
+-      --subscribe "updater.row.$1" mouse.entered mouse.exited
++  # One message for the whole popup instead of a --remove (~117ms on its own)
++  # plus one invocation per row. See popup_lib.
++  row() { # icon label cmd
++    pop_row "$1" "$2" "$3; sketchybar --set updater popup.drawing=off"
+   }
+-  row now  󰚰 "Update now" "osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/update_now.sh quiet > /dev/null 2>&1 &\"'"
+-  row notes 󰋽 "What's new" "osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/release_open.sh remote > /dev/null 2>&1 &\"'"
+-  row skip 󰅖 "Skip this version" "$CONFIG_DIR/plugins/state_cli.sh set update_skip '$REMOTE'; sketchybar --set updater drawing=off"
+-  toggle_popup
++  pop_begin updater "$POP_W"
++  pop_head "Update available · $BEHIND commit(s)"
++  row 󰚰 "Update now" "osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/update_now.sh quiet > /dev/null 2>&1 &\"'"
++  row 󰋽 "What's new" "osascript -e 'do shell script \"nohup $CONFIG_DIR/plugins/release_open.sh remote > /dev/null 2>&1 &\"'"
++  row 󰅖 "Skip this version" "$CONFIG_DIR/plugins/state_cli.sh set update_skip '$REMOTE'; sketchybar --set updater drawing=off"
++  pop_open
+   exit 0
+ fi
+ 
+diff --git a/config/plugins/user_config.sh b/config/plugins/user_config.sh
+old mode 100644
+new mode 100755
+index a5283ce..e4e2255
+--- a/config/plugins/user_config.sh
++++ b/config/plugins/user_config.sh
+@@ -91,10 +91,26 @@ uc_runtime() { # <name> -> path under the user's state dir
+ # wrote somewhere nothing read. Anything missing is filled in; anything present
+ # is left alone, which keeps it idempotent.
+ uc_migrate() {
+-  mkdir -p "$USER_CONF_DIR/themes" "$USER_CONF_DIR/state" 2>/dev/null || return 0
+-
+   local cfg="${CONFIG_DIR:-$HOME/.config/sketchybar}"
+ 
++  # Run at most once per release. uc_ensure calls this, colors.sh calls
++  # uc_ensure, and every plugin sources colors.sh on every event — so the ~25
++  # process spawns below were being paid on every hover, click and timer tick:
++  # ~75ms of pure fork overhead per event, which is most of the delay between
++  # clicking an item and seeing its popup. The work itself is one-shot legacy
++  # cleanup that is idempotent and, after the first run, a no-op.
++  #
++  # Stamped with the release that ran it rather than a bare marker, so a version
++  # carrying NEW migration steps still gets exactly one run. VERSION is read
++  # through the config symlink ($CONFIG_DIR -> $APP/config), which costs no
++  # subprocess, unlike readlink|dirname.
++  local stamp="$USER_CONF_DIR/state/.migrated" ver="" ran=""
++  [ -r "$cfg/../VERSION" ] && read -r ver < "$cfg/../VERSION"
++  [ -r "$stamp" ] && read -r ran < "$stamp"
++  [ -n "$ver" ] && [ "$ran" = "$ver" ] && return 0
++
++  mkdir -p "$USER_CONF_DIR/themes" "$USER_CONF_DIR/state" 2>/dev/null || return 0
++
+   # A v1.3.1 install could have stashed the user's settings during its update.
+   # Recover from there before falling back to defaults, so nobody who upgraded
+   # through that window silently loses their data folder.
+@@ -148,11 +164,14 @@ uc_migrate() {
+   fi
+   for f in "$cfg"/themes/*.sh; do
+     [ -e "$f" ] || continue
+-    case "$(basename "$f")" in
++    case "${f##*/}" in   # parameter expansion, not a basename spawn per theme
+       vice-city.sh|cyberpunk.sh|matrix.sh|catppuccin.sh|miami-sunset.sh) continue ;;  # built in
+     esac
+     cp "$f" "$USER_CONF_DIR/themes/" 2>/dev/null
+   done
++
++  [ -n "$ver" ] && printf '%s\n' "$ver" > "$stamp" 2>/dev/null
++  return 0
+ }
+ 
+ # Ensure the files exist, seeding from the shipped defaults on a fresh install.
+diff --git a/config/plugins/volume.sh b/config/plugins/volume.sh
+index 9f472ba..adc232e 100755
+--- a/config/plugins/volume.sh
++++ b/config/plugins/volume.sh
+@@ -8,26 +8,49 @@ get_vol() { osascript -e 'output volume of (get volume settings)'; }
+ 
+ case "$SENDER" in
+   mouse.clicked)
+-    sketchybar --set volume.slider slider.percentage="$(get_vol)"
++    # The slider position, the device list and the removal of the old list were
++    # three-plus separate sketchybar invocations at ~64ms of IPC apiece, in front
++    # of a popup that had not been drawn yet. They fold into one.
++    # Device rows are hidden and reused rather than removed: a `--remove` costs
++    # ~117ms inside sketchybar even when its regex matches nothing, which was
++    # more than everything else this click does put together. See popup_lib.
++    args=(--set '/volume\.dev\..*/' drawing=off)
++    # `output volume of (get volume settings)` measured 222ms — the single
++    # biggest thing this click waited on, to set a slider that the volume_change
++    # event has already been keeping accurate. Correct it out of band instead:
++    # the popup opens at the last known position and snaps into place behind it.
++    { sketchybar --set volume.slider slider.percentage="$(get_vol)"; } >/dev/null 2>&1 &
+     # output device switcher (SoundSource's switching, free)
+-    sketchybar --remove '/volume.dev\..*/' 2>/dev/null
+     if command -v SwitchAudioSource >/dev/null; then
++      # ~90ms each and independent, so they overlap rather than queue
++      DEVLIST="${TMPDIR:-/tmp}/sketchybar_vol_devs.$$"
++      SwitchAudioSource -a -t output > "$DEVLIST" 2>/dev/null &
++      DEVPID=$!
+       CUR=$(SwitchAudioSource -c -t output 2>/dev/null)
++      wait "$DEVPID"          # only this one: the slider refresh stays detached
+       i=0
+-      SwitchAudioSource -a -t output 2>/dev/null | while IFS= read -r dev; do
++      while IFS= read -r dev; do
++        [ -n "$dev" ] || continue
+         i=$((i + 1))
+         MARK="○"; MCOLOR=0x66ffffff
+         [ "$dev" = "$CUR" ] && MARK="●" && MCOLOR=$PINK
+-        sketchybar --add item "volume.dev.$i" popup.volume \
+-          --set "volume.dev.$i" icon="$MARK" icon.color="$MCOLOR" icon.padding_left=12 \
+-            background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=$POP_W_COMPACT \
+-            label="$dev" label.font="JetBrainsMono Nerd Font:Regular:11.0" label.padding_right=12 \
+-            script="$CONFIG_DIR/plugins/popup_row.sh" \
+-            click_script="SwitchAudioSource -t output -s '$dev'; sketchybar --set volume popup.drawing=off" \
+-          --subscribe "volume.dev.$i" mouse.entered mouse.exited
+-      done
++        args+=(--add item "volume.dev.$i" popup.volume
++               --set "volume.dev.$i" drawing=on icon="$MARK" icon.color="$MCOLOR" icon.padding_left=12
++                 background.drawing=on background.color=$TRANSPARENT background.corner_radius=6 width=$POP_W_COMPACT
++                 label="$dev" label.font="JetBrainsMono Nerd Font:Regular:11.0" label.padding_right=12
++                 script="$CONFIG_DIR/plugins/popup_row.sh"
++                 click_script="SwitchAudioSource -t output -s '$dev'; sketchybar --set volume popup.drawing=off"
++               --subscribe "volume.dev.$i" mouse.entered mouse.exited)
++      done < "$DEVLIST"
++      rm -f "$DEVLIST"
+     fi
+-    toggle_popup
++    popup_toggle_args
++    if [ "$POP_WAS_OPEN" -eq 0 ]; then
++      sketchybar "${args[@]}" "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++    else
++      sketchybar "${TOGGLE_ARGS[@]}" >/dev/null 2>&1
++    fi
++    popup_toggle_after
+     exit 0
+     ;;
+   mouse.scrolled)
+diff --git a/config/sketchybarrc b/config/sketchybarrc
+index deb8ad1..78257fb 100755
+--- a/config/sketchybarrc
++++ b/config/sketchybarrc
+@@ -5,7 +5,10 @@ source "$CONFIG_DIR/plugins/popup_lib.sh"   # POP_W* metrics for item files too
+ PLUGIN_DIR="$CONFIG_DIR/plugins"
+ ITEM_DIR="$CONFIG_DIR/items"
+ export PLUGIN_DIR
+-rm -f "${TMPDIR:-/tmp}/sketchybar_open_popup" "${TMPDIR:-/tmp}/sketchybar_tooltip_cur"   # popup state always starts clean
++# popup state always starts clean · a reload drops every item, so any cache
++# claiming that popup rows already exist has to go with them
++rm -f "${TMPDIR:-/tmp}/sketchybar_open_popup" "${TMPDIR:-/tmp}/sketchybar_tooltip_cur" \
++      "${TMPDIR:-/tmp}/sketchybar_popup_hover" "${TMPDIR:-/tmp}/sketchybar_front_app_rows"
+ 
+ # ---- Bar: floating, blurred, neon ----
+ sketchybar --bar \
+@@ -17,9 +20,9 @@ sketchybar --bar \
+   margin=0 \
+   y_offset=0 \
+   corner_radius=0 \
+-  blur_radius=30 \
++  blur_radius=0 \
+   shadow=off \
+-  color=$BAR_COLOR \
++  color=0xff${BAR_COLOR#0x??} \
+   padding_left=6 \
+   padding_right=6
+ 

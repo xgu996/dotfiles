@@ -1,0 +1,40 @@
+#!/bin/bash
+# JankyBorders 配置 — 2026-08-09
+#
+# 历史: 你 2025-01 那版没有 ax_focus 这一项, 而且是从 AeroSpace 的
+# after-startup-command 里拉起的。man borders 对 ax_focus 的说明是:
+#
+#   "If set to on, the (slower) accessibility API is used to resolve the
+#    focused window. Enabled automatically if the (parent) process has
+#    accessibility permissions."
+#
+# AeroSpace 有辅助功能权限 → borders 作为它的子进程继承 → ax_focus 自动打开
+# → 走慢速的 Accessibility API 路径。这大概率就是你当时觉得 borders 卡、
+# 最后把它删掉的原因 —— 不是 borders 本身慢, 是启动方式把它推上了慢路径。
+#
+# 现在两道保险:
+#   1. 这里显式 ax_focus=off, 覆盖自动探测
+#   2. 改用 brew services 独立启动, 不再做 AeroSpace 的子进程, 从根上断掉继承
+#
+# ⚠ 代价: ax_focus=off 时 borders 用的是更快但兼容性稍差的路径。如果发现
+#   边框跟不上焦点/画错窗口(尤其 AeroSpace 把窗口挪到屏幕外那套机制下),
+#   把它改成 on 再看 —— 那是正确性换性能, 你自己权衡。
+
+options=(
+	style=round
+
+	# 宽度。你有两处旧设定不一致: bordersrc 里是 6.0(2025-01),
+	# aerospace.toml 里是 5.0(2025-11)。取较新的 5.0。
+	width=5.0
+
+	# retina 分辨率绘制。关掉更省, 边框在这个宽度下看不出差别。
+	hidpi=off
+
+	# 见文件头。这是这次改动的重点。
+	ax_focus=off
+
+	active_color=0xffff757f
+	inactive_color=0xff9d7cd8
+)
+
+borders "${options[@]}"

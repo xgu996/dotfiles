@@ -1,0 +1,18 @@
+# clangd 全局配置(~/.config/clangd/config.yaml)
+#
+# 为什么要这个:没有 compile_commands.json 时,clangd 走 fallback command,
+# 里面不带任何 -std=,等于 clang 自己的默认 gnu++17。于是散装单文件里写
+# concepts / ranges / <format> 会整片飘红,而 <leader>r 那条
+# `g++ -std=c++20`(nvim/lua/plugins/code-runner.lua)却能跑通 —— 两边不一致。
+#
+# PathMatch 是必须的:-std=c++20 加到 .c 文件上 clang 会直接报错,
+# 所以只对 C++ 的扩展名生效。.inc/.tpp/.ipp/.tcc 是 deal.II / mimir 那种
+# .h + 内联实现的拆分写法,在 nvim/lua/config/options.lua 里也判成 cpp。
+#
+# 注意:Add 对有 compile_commands.json 的项目同样生效,追加的 flag 靠后
+# 会覆盖项目原本的标准。哪天要伺候一个还停在 C++17 的仓库,在那个仓库根
+# 目录放一个自己的 .clangd 顶掉即可。
+If:
+  PathMatch: .*\.(cpp|cxx|cc|hpp|hxx|hh|h|inc|tpp|ipp|tcc)
+CompileFlags:
+  Add: [-std=c++20]

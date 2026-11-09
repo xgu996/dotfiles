@@ -1,0 +1,6 @@
+# 全局兜底格式(链接到 ~/.clang-format)。
+# clang-format --style=file 从源文件所在目录逐级向上找 .clang-format,
+# 项目自己的永远更近、永远优先;只有项目没配置时才落到这份。
+# Google 默认 ColumnLimit 是 80,太容易把参数列表折成好几行,放宽到 120。
+BasedOnStyle: Google
+ColumnLimit: 120

@@ -1,0 +1,318 @@
+# paneru config — 从 rift 迁移 (2026-08-09)
+#
+# 键位沿用 yabai/skhd 时代那套；实在对不上的在文件末尾「与 rift / yabai 的差异」列出。
+# 官方参考: https://github.com/karinushka/paneru/blob/main/CONFIGURATION.md
+#
+# ⚠ 写法跟 rift 是反的：paneru 是 `命令 = "按键"`，rift 是 `按键 = 命令`。
+#
+# ⚠ 心智模型也变了。rift 是 bsp 树 + 虚拟工作区；paneru 是「每个显示器一条
+#   无限横向条带」，工作区是这条带在纵向上的第二个维度（官方叫 row）。
+#   所以: 左右 = 在条带里滚动窗口, 上下 = 换工作区 / 在列内堆叠之间走。
+
+[options]
+# rift 里这三项你全关了（paneru 默认是 true），保持一致，
+# 否则鼠标一晃焦点就跑，跟你现在的手感完全不同。
+focus_follows_mouse = false
+mouse_follows_focus = false
+
+# 动画。rift 那边是 duration=0.2s + fps=120；paneru 这里是「速率」，
+# 官方给的舒适区间是 8–20，越大越快。
+#
+# 2026-08-09 暂时关掉（不写这项 = 无动画）：你报了「卡顿 / 动画怪」，
+# 先把动画从变量里去掉，确认平铺本身是不是跟手。
+# 平铺确认正常后把下面这行取消注释，从 18 往下调到舒服为止。
+# animation_speed = 18.0
+
+# 列宽循环档位（window_grow / window_shrink 在这些值之间循环）。
+# 对应 rift scrolling 的 column_width_ratio=0.7 / min=0.3 / max=0.9。
+preset_column_widths = [0.33, 0.5, 0.7, 0.9, 1.0]
+
+# 焦点列不强制居中。rift 那边 focus_navigation_style="niri" 会忽略 alignment，
+# 行为是「按导航方向按需露出相邻列」，等价于这里的 false。
+auto_center = false
+
+# 到达最大/最小宽度后循环回去，而不是卡住
+window_resize_cycle = true
+
+# ── 虚拟工作区（paneru 里是纵向的 row）──
+#
+# 2026-08-09 改过一次，记录原因：
+# 最初这两项设成 reap=false / create=true，是为了凑出「固定 10 个工作区」，
+# 好让 sketchybar 画 10 格药丸。实测下来这个前提是错的 —— paneru 的行是
+# 跟着内容动态增减的，只保留一个空的尾行，连按 9 次 south 也只长到 3 行。
+# 固定 10 格根本不存在。
+#
+# 而这两项开着的后果是：行会自己长出来，窗口被丢进你不知道存在的行里，
+# 空行又永不回收 —— 表现就是「窗口不见了、找不回来」。所以全部反过来。
+#
+# 现在的行为：行只在真的有窗口时存在，空了就自动消失。
+reap_empty_workspaces = true
+create_virtual_workspace_automatically = false
+# 切换工作区带动画
+virtual_workspace_animations = true
+
+# ── 多显示器 ──
+# 光标移到屏幕左右边缘时穿越到相邻显示器。
+# 1 = 正常方向, -1 = 反向, 不写 = 关闭。
+# 你现在是单屏，先关着；接上外接屏再打开。
+# horizontal_mouse_warp = 1
+
+# 对应 rift 的 [settings.layout.gaps.outer] = 5
+[padding]
+top = 5
+bottom = 5
+left = 5
+right = 5
+
+# 工作区指示器全关 —— 状态由 sketchybar 画，
+# 对应 rift 的 [settings.ui.menu_bar] enabled = false。
+[decorations]
+workspace_menu_status = false
+workspace_popup_status = false
+
+# ── 手势 ──
+# rift 里 [settings.gestures] 和 scrolling.gestures 你都关了，这里保持关闭：
+# 不写 [swipe.gesture] 的 fingers_count 就等于不拦截触控板手势。
+[swipe]
+sensitivity = 0.35
+deceleration = 4.0
+
+[swipe.scroll]
+# 按住 alt 滚滚轮 = 在条带里横向滚动
+modifier = "alt"
+
+# ═══════════════════════════════════════════════════════════
+# 键位
+# ═══════════════════════════════════════════════════════════
+[bindings]
+
+# ── 焦点移动（原 alt - h/j/k/l）──
+# 左右 = 条带里的相邻列；上下 = 列内堆叠的窗口，或该方向的显示器
+window_focus_west  = "alt - h"
+window_focus_south = "alt - j"
+window_focus_north = "alt - k"
+window_focus_east  = "alt - l"
+
+# ── 窗口换位（原 shift + alt - h/j/k/l）──
+window_swap_west  = "alt + shift - h"
+window_swap_south = "alt + shift - j"
+window_swap_north = "alt + shift - k"
+window_swap_east  = "alt + shift - l"
+
+# ── 【新增】跳到条带首/尾。条带是无限长的，没这个键翻起来很累 ──
+window_focus_first = "alt - u"
+window_focus_last  = "alt - i"
+# 把当前窗口甩到条带首/尾
+window_swap_first = "alt + shift - u"
+window_swap_last  = "alt + shift - i"
+
+# ── 把窗口丢到工作区 N，自己不跟过去（原 alt - 1..9 / alt - t）──
+window_virtualsendnum_1  = "alt - 1"
+window_virtualsendnum_2  = "alt - 2"
+window_virtualsendnum_3  = "alt - 3"
+window_virtualsendnum_4  = "alt - 4"
+window_virtualsendnum_5  = "alt - 5"
+window_virtualsendnum_6  = "alt - 6"
+window_virtualsendnum_7  = "alt - 7"
+window_virtualsendnum_8  = "alt - 8"
+window_virtualsendnum_9  = "alt - 9"
+window_virtualsendnum_10 = "alt - t"
+
+# ── 丢到工作区 N 并跟过去（原 shift + alt - 1..9 / shift + alt - t）──
+window_virtualmovenum_1  = "alt + shift - 1"
+window_virtualmovenum_2  = "alt + shift - 2"
+window_virtualmovenum_3  = "alt + shift - 3"
+window_virtualmovenum_4  = "alt + shift - 4"
+window_virtualmovenum_5  = "alt + shift - 5"
+window_virtualmovenum_6  = "alt + shift - 6"
+window_virtualmovenum_7  = "alt + shift - 7"
+window_virtualmovenum_8  = "alt + shift - 8"
+window_virtualmovenum_9  = "alt + shift - 9"
+window_virtualmovenum_10 = "alt + shift - t"
+
+# ── 纯切换工作区（原 ctrl - 1..9 / ctrl - t）──
+#
+# 前提没变，跟 rift 时代一样：
+#   系统设置 > 键盘 > 键盘快捷键 > 调度中心
+# 里「切换到桌面 N」必须全部取消勾选，否则被系统抢先吃掉。
+# 你迁 rift 的时候已经做过这一步了，这里不用重做。
+window_virtualnum_1  = "ctrl - 1"
+window_virtualnum_2  = "ctrl - 2"
+window_virtualnum_3  = "ctrl - 3"
+window_virtualnum_4  = "ctrl - 4"
+window_virtualnum_5  = "ctrl - 5"
+# 注意: ctrl - 6 在 nvim 里是 Ctrl+^（切换到轮换文件），绑了会被吞掉。
+# 常用那个就把下面这行注释掉。
+window_virtualnum_6  = "ctrl - 6"
+window_virtualnum_7  = "ctrl - 7"
+window_virtualnum_8  = "ctrl - 8"
+window_virtualnum_9  = "ctrl - 9"
+# 工作区 10。ctrl - t 在 nvim 里是 :pop（tag 栈回跳），同样会被吞。
+window_virtualnum_10 = "ctrl - t"
+
+# ── 上/下一个工作区（原 ctrl - left/right）──
+# paneru 的工作区在纵轴上，所以 prev = north, next = south。
+# 键位保持你原来的左右箭头，手指不用改。
+#
+# ⚠ 键名必须写 leftarrow / rightarrow。写 left / right 会被 paneru 拒掉
+#   （日志: `invalid key 'left'`），而且是静默失效——键位表照常加载，
+#   只有这两个键是死的。2026-08-09 踩过一次。
+window_virtual_north = "ctrl - leftarrow"
+window_virtual_south = "ctrl - rightarrow"
+
+# ── 窗口跟着走到上/下一个工作区（原 shift + alt - p/n）──
+window_virtualmove_north = "alt + shift - p"
+window_virtualmove_south = "alt + shift - n"
+# 丢过去但自己不跟随
+window_virtualsend_north = "ctrl + alt - p"
+window_virtualsend_south = "ctrl + alt - n"
+
+# ── 浮动（原 alt - space 的 toggle float）──
+window_manage = "alt - space"
+# 把浮动层整个抬起来看一眼 / 切换浮动层的前后顺序
+window_raise_floating   = "alt - g"
+window_togglefloatlayer = "alt + shift - g"
+# 在「上一个平铺窗口」和「上一个浮动窗口」之间跳
+window_focus_managed   = "alt - w"
+window_focus_unmanaged = "alt + shift - w"
+
+# ── 全宽（原 alt - f 的 yabai zoom-fullscreen）──
+# 条带模型里没有「填满父容器」这个概念，最接近的是让当前列占满整屏宽度。
+window_fullwidth = "alt - f"
+
+# ── 列宽（原 alt - r 是 yabai space --rotate 90，条带模型里没有旋转）──
+window_grow   = "alt - r"
+window_shrink = "alt + shift - r"
+
+# ── 列内堆叠（原 alt - e 是 toggle split，条带模型里最接近的是这组）──
+window_stack    = "alt - s"          # 并进左边那一列，成为堆叠
+window_unstack  = "alt + shift - s"  # 从堆叠里拆出来，单独成列
+window_equalize = "alt - e"          # 堆叠内各窗口等高
+
+# ── 均分列宽（原 shift + alt - 0 的 yabai space --balance）──
+# 这个 rift 没有，迁移时丢掉了，paneru 有，捡回来。
+window_balance = "alt + shift - 0"
+
+# ── 居中 / 把溢出屏幕的窗口拉回视野（原 alt - c / alt + shift - c）──
+window_center = "alt - c"
+window_snap   = "alt + shift - c"
+
+# ── 多显示器 ──
+window_nextdisplaysend = "alt - m"          # 窗口丢到下一个显示器，自己不跟
+window_nextdisplay     = "alt + shift - m"  # 丢过去并跟随
+mouse_nextdisplay      = "ctrl + alt - m"   # 只把光标扔过去
+
+# ── 服务（原 ctrl + alt - r 的 reload_config）──
+# paneru 改配置文件是自动热重载的，不需要手动 reload；
+# 这个键留着重启整个 daemon，配置出问题时用。
+restart = "ctrl + alt - r"
+
+# ── 打印状态（原 alt + shift - d 的 rift debug）──
+# 输出到 /tmp/com.github.karinushka.paneru_501.out.log
+printstate = "alt + shift - d"
+
+# ⚠ 故意不绑 `quit`。误触把 WM 退掉，窗口会全散架。
+#   真要退: paneru stop
+
+# ═══════════════════════════════════════════════════════════
+# 窗口规则
+# ═══════════════════════════════════════════════════════════
+# paneru 的规则 `title` 是必填的正则，`bundle_id` 可选。
+# rift 那边用的是 app_name，paneru 没有这个字段，所以能查到 bundle id 的
+# 用 bundle id（更准），查不到的退回标题正则。
+
+# ⚠ 这里原来有一条 `.*` 的 catch-all 规则，用来补 rift 的
+#   [settings.layout.gaps.inner] = 5（paneru 没有全局 inner gap 选项，
+#   只有 per-window 的 padding）。2026-08-09 拆掉了：它是「窗口没平铺 /
+#   位置乱」的头号嫌疑 —— 一条匹配所有窗口的规则很可能盖住了下面那些
+#   更具体的浮动规则。
+#
+#   内间距先不要了。等平铺行为确认正常，再考虑按 app 单独加 padding。
+
+# ── 以下对应 rift 的 app_rules manage = false ──
+# 注意 Finder / 微信 / QQ 不在这里：你 2026-08-07 已经把它们交回给 WM 平铺了。
+
+[windows.arc]
+title = ".*"
+bundle_id = "company.thebrowser.Browser"
+floating = true
+
+[windows.zoom]
+title = ".*"
+bundle_id = "us.zoom.xos"
+floating = true
+
+[windows.system_settings]
+title = ".*"
+bundle_id = "com.apple.systempreferences"
+floating = true
+
+[windows.system_information]
+title = ".*"
+bundle_id = "com.apple.SystemProfiler"
+floating = true
+
+# python 是裸二进制起的窗口，没有稳定 bundle id，只能认标题
+[windows.python]
+title = "(?i)^python"
+floating = true
+
+# MATLAB。当前这台机器上没装（/Applications 里找不到），
+# 规则留着，换到装了 MATLAB 的机器上直接生效。
+[windows.matlab]
+title = "^MATLAB"
+floating = true
+
+# 各类偏好设置窗口
+[windows.preferences]
+title = "Preferences$"
+floating = true
+
+[windows.settings]
+title = "Settings$"
+floating = true
+
+# ═══════════════════════════════════════════════════════════
+# 会话恢复
+# ═══════════════════════════════════════════════════════════
+# paneru 会存窗口布局、虚拟工作区结构和显示器归属，重启后还原。
+# rift 那边没有这个能力。
+#
+# 2026-08-09 暂时关掉：现在存着的那份快照就是「10 个窗口散在 5 个虚拟行上」
+# 的乱局，开着 restore 会把这个乱局一路还原下去，重启也回不到干净状态。
+# 等布局理顺了再打开。
+[restore]
+enabled = false
+startup_grace_ms = 2000
+
+# ═══════════════════════════════════════════════════════════
+# 与 rift / yabai 的差异（迁移时无法 1:1 对应的部分）
+# ═══════════════════════════════════════════════════════════
+# 1. 布局引擎切换（原 ctrl + alt - 1..5 切 bsp/traditional/scrolling/
+#    master_stack/stack）：paneru 只有一种布局——横向条带。这五个键没了。
+#    这也是你换过来的原因，不算损失。
+#
+# 2. alt - tab（rift 的 switch_to_last_workspace，回上一个工作区）：
+#    paneru 没有 last-workspace 命令。目前没有等价物。
+#
+# 3. alt - z（rift 的 toggle_space_activated，临时放开当前 space）：
+#    paneru 没有「按 space 接管/放开」的开关。要临时不管某个窗口用
+#    alt - space（window_manage）单独放开它。
+#
+# 4. alt - shift - f（rift 的真·无边距全屏）：paneru 只有 window_fullwidth
+#    （占满屏宽但保留 padding）。真全屏用 macOS 自己的绿灯 / Ctrl+Cmd+F。
+#
+# 5. 窗口透明度：yabairc 时代的 window_opacity（active 1.0 / normal 0.9）
+#    在 rift 就已经没了。paneru 有 [decorations.inactive.dim]，
+#    想要的话可以加回来，默认没开。
+#
+# 6. bsp 的「切分方向」（原 alt - e 的 toggle split）：条带模型里不存在。
+#    alt - e 改成了堆叠内等高（window_equalize）。
+#
+# 7. paneru 不需要关 SIP，跟 rift 一样。
+#
+# 8. 工作区是 paneru 自己的虚拟行，不是 macOS space。系统的三指横扫 /
+#    Ctrl+方向键切的是 macOS space，切不动 paneru 的工作区。
+#
+# 9. 每个显示器有自己独立的条带，窗口不会溢出到邻屏 —— 这是 paneru 相对
+#    rift / OmniWM 的主要优势，多屏不用把显示器竖着排。

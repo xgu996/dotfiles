@@ -1,0 +1,385 @@
+# AeroSpace config — 2026-08-09
+#
+# 来历: 基于你 2025-11-20 那份改的, 键位对齐 yabai/skhd → rift 一路下来的那套。
+# 官方文档: https://nikitabobko.github.io/AeroSpace/guide
+#
+# ═══ 换新机器时必读 ═══
+# AeroSpace 是自签名的, 没有 Apple Developer ID(`spctl` 会 rejected,
+# TeamIdentifier=not set)。用 brew cask 装完之后, Homebrew 打的
+# com.apple.quarantine 标记会让 Gatekeeper 直接 SIGKILL 它 ——
+# 崩溃报告里是 "Code Signature Invalid / Launch Constraint Violation",
+# 表现是 app 起来一秒就退、`aerospace` CLI 报 "server is not responding"。
+#
+# 解法(装完跑一次就行):
+#     xattr -dr com.apple.quarantine /Applications/AeroSpace.app
+#
+# 2026-08-09 在这台机器上踩过, brew 安装日志最后那行
+# `xattr: [Errno 1] Operation not permitted` 就是征兆。
+#
+# 心智模型跟 yabai/rift 一样是 i3 风格的树 (tiles/accordion), 不是 niri 条带。
+# 工作区是 AeroSpace 自己模拟的 —— 它把不属于当前工作区的窗口挪到屏幕外,
+# 这就是它不需要关 SIP、也永远不会有动画的原因。
+
+# 配置 schema 版本。不写 = 1, 而 0.21.3 启动时会警告 v1 已过时。
+# 2026-08-09 迁到 2。迁移动机不只是消警告 —— 下面的 persistent-workspaces
+# 只在 v2 下可用, 而那个选项正好解决固定工作区格数的问题。
+config-version = 2
+
+# 登录后执行。start-at-login 必须为 true 才生效。
+after-login-command = []
+
+# AeroSpace 启动后执行。
+#
+# 2026-08-09 清空了。原来这里有两条, 都是静默失败的:
+#   1. `exec-and-forget sketchybar >> $HOME/.sketchybar/service.log 2>&1`
+#      —— ~/.sketchybar/ 这个目录不存在(你的 bar 是 sketchetc, 配置在
+#      ~/.local/share/sketchetc/app/config, 由 brew services 拉起),
+#      重定向会失败; 而且 sketchybar 本来就在跑, 不该由 WM 再起一次。
+#   2. `exec-and-forget borders ...`
+#      —— borders(JankyBorders) 没装。`command -v borders` 是空的。
+#      想要窗口边框的话: brew install FelixKratz/formulae/borders, 再把这条加回来。
+after-startup-command = []
+
+# 工作区变化时通知 sketchybar。
+#
+# 只发事件, 不传参数 —— sketchybar 那边收到后自己查一次 aerospace,
+# 一次查询批量重绘所有工作区。这跟你 rift 时代 spaces_refresh.sh 的做法一致,
+# 好处是不用在这里拼 shell(原来那条 `awk "{print $1}"` 里的 $1 会被 bash
+# 先展开成空, 是个隐藏 bug)。
+exec-on-workspace-change = [
+  '/bin/bash', '-c',
+  'sketchybar --trigger aerospace_workspace_change',
+]
+
+# ⚠ 这里原来有 on-focus-changed 往 sketchybar 发事件, 2026-08-09 删掉了。
+#
+# 原因: 焦点变化是所有 WM 事件里最高频的一类(每次点窗口、每次切应用都触发),
+# 而 sketchybar 那边收到事件要起一个 bash + 一个 python 去查询重绘 —— 按焦点
+# 频率乘上去是白烧 CPU。
+#
+# 而且它是冗余的: sketchybar 自己就有 front_app_switched 事件,
+# spaces_refresh.sh 本来就订阅了, 并且用签名缓存做了「内容没变就直接退出」。
+# 走 sketchybar 自己的事件比让 WM 再 fork 一次进程便宜得多。
+#
+# 工作区切换仍然由上面的 exec-on-workspace-change 通知, 那个频率低、必须要。
+
+# ⚠ 这里本来想用 on-mode-changed 通知 sketchybar 当前绑定模式, 放弃了。
+#
+# 2026-08-09 实测(写了个探针脚本挂上去看它到底收到什么):
+#   - AeroSpace 不会注入 AEROSPACE_MODE 环境变量, 探针里读到的是「未设置」
+#   - 命令串里的 $AEROSPACE_MODE 也不会展开 —— exec-and-forget 不经过 shell,
+#     参数是原样传的, 探针收到的 argv 是 "probe-argv-" 后面空的
+#   所以 on-mode-changed 能告诉你「模式变了」, 但告诉不了你「变成了什么」。
+#
+# 改成在下面切模式的那几个键位里, 把模式名当字面量直接发出去。
+# 不依赖任何变量展开, 也就没有静默失效的可能。
+
+start-at-login = false
+
+# 不要自动取消隐藏被 macOS 隐藏(cmd-h)的应用。
+#
+# ⚠ 这项必须保持 false。AeroSpace 在 macOS 26 Tahoe 上有一个未修复的问题
+#   (discussion #1969): 开着这项的时候, 切换工作区后别的工作区的窗口会串到
+#   当前工作区上, 而且 cmd-h 按了也关不住。那个帖子零回复、无人认领。
+#   默认就是 false, 这里显式写出来是防止哪天手滑打开。
+automatically-unhide-macos-hidden-apps = false
+
+# 配置文件存盘后自动重载。对应 rift 的 hot_reload = true。
+# 官方注释提醒: 打开这项之后, 要先手动 reload 一次才开始自动重载。
+auto-reload-config = true
+
+# 空工作区也保持存在。
+#
+# ⚠ 这项只在 config-version = 2 下可用, 是这次迁 v2 的主要动机。
+#
+# 为什么要: 你的 sketchybar 工作区栏画的是固定 10 颗药丸。默认情况下
+# AeroSpace 的工作区是动态的 —— 空工作区不存在, `aerospace list-workspaces`
+# 查不到, 药丸就会随着窗口开关来回增减、编号跳动。
+# 这也正是 paneru 那边死活解决不了的问题(它的行数跟着内容走, 没有对应选项)。
+#
+# 列进来的 10 个跟键位一一对应: ctrl-1..9 + ctrl-t。
+persistent-workspaces = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "T"]
+
+# 鼠标移动不改变焦点。对应 rift 的 focus_follows_mouse = false。
+# 注意跟上面的 on-focused-monitor-changed 不冲突: 那个是「焦点变了鼠标跟过去」,
+# 这个是「鼠标动了焦点不动」, 两个方向。
+focus-follows-mouse.enabled = false
+
+# 规范化。见 https://nikitabobko.github.io/AeroSpace/guide#normalization
+enable-normalization-flatten-containers = true
+enable-normalization-opposite-orientation-for-nested-containers = true
+
+# accordion 布局的内缩量
+accordion-padding = 40
+
+# 默认布局。对应 yabai 的 layout bsp / rift 的 mode = "bsp"
+default-root-container-layout = 'tiles'
+
+# 'auto' = 宽屏横向切分, 竖屏纵向切分。你有一块 2560x1440 外接 + 内建 3024x1964,
+# 两块都是宽屏, 所以实际都是横向。
+default-root-container-orientation = 'auto'
+
+key-mapping.preset = 'qwerty'
+
+# 焦点切到另一块显示器时, 鼠标跟过去。
+# 注意这跟 focus-follows-mouse 不是一回事 —— 你在 rift 里关掉的是后者
+# (鼠标动->焦点动), 这里是前者(焦点动->鼠标动), 多显示器下是有用的。
+on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
+
+# 间距。对应 yabai 的 window_gap 5 + padding 5, 和 rift 的 gaps.inner/outer = 5。
+# 原来这份配置全是 0, 跟你实际用的观感不一样, 改回 5。
+[gaps]
+inner.horizontal = 5
+inner.vertical   = 5
+outer.left       = 5
+outer.bottom     = 5
+# 菜单栏设成自动隐藏后, visibleFrame 顶到 y=0, 而 SketchyBar 是独立覆盖层
+# 不占 visibleFrame —— top 得自己让出 bar 高度。30 = sketchybarrc 的 height, +5 同其它边。
+outer.top        = 35
+outer.right      = 5
+
+# ═══════════════════════════════════════════════════════════
+# 键位 —— 对齐 skhdrc / rift
+# ═══════════════════════════════════════════════════════════
+[mode.main.binding]
+
+# ── 焦点移动 (原 alt - h/j/k/l) ──
+#
+# 2026-08-09 加了 --boundaries: 默认 boundaries 是 workspace, 焦点走到当前
+# 工作区边缘就停住 —— 你有两块屏(32E6QC + 内建 Retina), 默认行为下焦点跨不过去,
+# 手感就是"按了没反应"。
+#
+#   --boundaries all-monitors-outer-frame  边界取「所有显示器的外框」而不是单个工作区
+#   --boundaries-action wrap-around-all-monitors  走到最外边缘时绕回另一头
+#
+# 合法值(用非法值让 aerospace 自己吐出来的, 不是猜的):
+#   --boundaries        : workspace | all-monitors-outer-frame
+#   --boundaries-action : stop | fail | wrap-around-the-workspace | wrap-around-all-monitors
+#
+# 末尾那条 trigger 是给布局指示器用的: 挂件显示的是「焦点窗口所在容器」的布局,
+# 焦点换到另一个容器里的窗口时那个值就变了, 不发事件的话挂件会停在旧值上。
+# 高频操作, 但 sketchybar 侧的 aerospace_status.sh 有签名缓存, 布局没变就直接
+# 退出不发消息。
+alt-h = ['focus --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors left',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-j = ['focus --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors down',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-k = ['focus --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors up',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-l = ['focus --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors right',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+
+# ── 窗口移动 (原 shift + alt - h/j/k/l 的 yabai --swap) ──
+#
+# 同样的问题, 而且这个更明显: 窗口已经在最左边时按 alt-shift-h, 默认什么都不做,
+# 完全没有反馈, 看起来就是键位没绑上。
+#
+#   --boundaries all-monitors-outer-frame   越过本屏边缘就送到相邻显示器
+#   --boundaries-action create-implicit-container  到了所有屏的最外沿, 新建一层容器
+#                                                  接住它, 而不是原地不动
+#
+# 合法值:
+#   --boundaries-action : stop | fail | create-implicit-container  (move 的取值和 focus 不一样)
+#
+# 同样带 trigger: 移动窗口会改变容器结构(尤其 create-implicit-container 会新建
+# 一层容器), 布局显示跟着变。2026-08-09 漏了这一组, 表现是用 alt-shift-hjkl
+# 把窗口挪成横竖不同的排布, 但 sketchybar 上的字不动。
+alt-shift-h = ['move --boundaries all-monitors-outer-frame --boundaries-action create-implicit-container left',
+               'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-shift-j = ['move --boundaries all-monitors-outer-frame --boundaries-action create-implicit-container down',
+               'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-shift-k = ['move --boundaries all-monitors-outer-frame --boundaries-action create-implicit-container up',
+               'exec-and-forget sketchybar --trigger aerospace_layout_change']
+alt-shift-l = ['move --boundaries all-monitors-outer-frame --boundaries-action create-implicit-container right',
+               'exec-and-forget sketchybar --trigger aerospace_layout_change']
+
+# ── 切换工作区 (原 ctrl - 1..9 / ctrl - t) ──
+#
+# ⚠ 前提: 系统设置 > 键盘 > 键盘快捷键 > 调度中心 里
+#   「切换到桌面 N」必须保持取消勾选, 否则被系统抢先吃掉。
+#   2026-08-09 查过, 118-121 号热键当前都是「未定义」状态, 没问题。
+ctrl-1 = 'workspace 1'
+ctrl-2 = 'workspace 2'
+ctrl-3 = 'workspace 3'
+ctrl-4 = 'workspace 4'
+ctrl-5 = 'workspace 5'
+# 注意: ctrl-6 在 nvim 里是 Ctrl+^ (切换到轮换文件), 常用就注释掉这行
+ctrl-6 = 'workspace 6'
+ctrl-7 = 'workspace 7'
+ctrl-8 = 'workspace 8'
+ctrl-9 = 'workspace 9'
+# 工作区 10。ctrl-t 在 nvim 里是 :pop (tag 栈回跳), 同样会被吞
+ctrl-t = 'workspace T'
+
+# 上/下一个工作区 (原 ctrl - left/right)
+ctrl-left  = 'workspace prev'
+ctrl-right = 'workspace next'
+
+# ── 把窗口丢到工作区 N, 自己不跟过去 (原 alt - 1..9 / alt - t) ──
+alt-1 = 'move-node-to-workspace 1'
+alt-2 = 'move-node-to-workspace 2'
+alt-3 = 'move-node-to-workspace 3'
+alt-4 = 'move-node-to-workspace 4'
+alt-5 = 'move-node-to-workspace 5'
+alt-6 = 'move-node-to-workspace 6'
+alt-7 = 'move-node-to-workspace 7'
+alt-8 = 'move-node-to-workspace 8'
+alt-9 = 'move-node-to-workspace 9'
+alt-t = 'move-node-to-workspace T'
+
+# ── 丢过去并跟随 (原 shift + alt - 1..9 / shift + alt - t) ──
+#
+# ⚠ 原文件第 136 行有个 typo: alt-shift-3 把窗口送到 3 却切到了 workspace 4。
+#   2026-08-09 修掉。
+alt-shift-1 = ['move-node-to-workspace 1', 'workspace 1']
+alt-shift-2 = ['move-node-to-workspace 2', 'workspace 2']
+alt-shift-3 = ['move-node-to-workspace 3', 'workspace 3']
+alt-shift-4 = ['move-node-to-workspace 4', 'workspace 4']
+alt-shift-5 = ['move-node-to-workspace 5', 'workspace 5']
+alt-shift-6 = ['move-node-to-workspace 6', 'workspace 6']
+alt-shift-7 = ['move-node-to-workspace 7', 'workspace 7']
+alt-shift-8 = ['move-node-to-workspace 8', 'workspace 8']
+alt-shift-9 = ['move-node-to-workspace 9', 'workspace 9']
+alt-shift-t = ['move-node-to-workspace T', 'workspace T']
+
+# ── 窗口跟着走到上/下一个工作区 (原 shift + alt - p/n) ──
+alt-shift-p = ['move-node-to-workspace prev', 'workspace prev']
+alt-shift-n = ['move-node-to-workspace next', 'workspace next']
+
+# ── 回上一个工作区 (原 rift 的 alt-tab / switch_to_last_workspace) ──
+# rift 有、paneru 没有的那个命令, AeroSpace 有。
+alt-tab = 'workspace-back-and-forth'
+# 把当前工作区整个搬到另一块显示器
+alt-shift-tab = 'move-workspace-to-monitor --wrap-around next'
+
+# ── 浮动 (原 alt - space) ──
+alt-space = ['layout floating tiling',
+             'exec-and-forget sketchybar --trigger aerospace_layout_change']
+
+# ── 全屏 (原 alt - f 的 yabai zoom-fullscreen) ──
+alt-f = 'fullscreen'
+
+# ── 切分方向 (原 alt - e 的 yabai --toggle split / rift 的 toggle_orientation) ──
+#
+# 后面那条 trigger 是给 sketchybar 的布局指示器用的:
+# AeroSpace 没有「布局变化」这个事件, 不在这里主动发一下的话,
+# 指示器要等到下次切工作区或切应用才会更新, 看起来就是不准。
+alt-e = ['layout tiles horizontal vertical',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+# 原 alt - r 是 yabai space --rotate 90。AeroSpace 没有 rotate,
+# 这里给 accordion 切换(手风琴布局, 类似把同级窗口叠起来只露一个)。
+alt-r = ['layout accordion horizontal vertical',
+         'exec-and-forget sketchybar --trigger aerospace_layout_change']
+
+# ── 平铺 ⇄ 手风琴 纯切换 (2026-08-09 新增) ──
+#
+# 上面 alt-e / alt-r 各自兼了两件事: 既决定平铺还是手风琴, 又在横/竖之间翻。
+# 实测(每个键连按四次看落点):
+#   alt-e: h_tiles -> v_tiles -> h_tiles -> v_tiles        始终在平铺里打转
+#   alt-r: h_accordion -> v_accordion -> h_accordion ...   始终在手风琴里打转
+# 也就是说想在「平铺」和「手风琴」之间来回, 得记住去按哪个键, 而不是按同一个键。
+#
+# 这个键是纯二选一, 而且保留当前的横/竖方向(v_tiles <-> v_accordion),
+# 跟 sketchybar 上那个布局挂件的点击行为完全一致。
+alt-shift-e = ['layout tiles accordion',
+               'exec-and-forget sketchybar --trigger aerospace_layout_change']
+
+# ── 均分 (原 shift + alt - 0 的 yabai space --balance) ──
+# 这个 rift 没有、paneru 有、AeroSpace 也有, 捡回来。
+alt-shift-0 = 'balance-sizes'
+
+# ── 调整大小 ──
+alt-shift-minus = 'resize smart -50'
+alt-shift-equal = 'resize smart +50'
+
+# ── 重载配置 (原 ctrl + alt - r) ──
+ctrl-alt-r = 'reload-config'
+
+# 进入 service 模式。模式名当字面量发给 sketchybar, 见文件上方那段说明。
+alt-shift-semicolon = ['mode service',
+                       'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=service']
+
+# ── service 模式 ──
+# 一组不常用但危险/破坏性的操作放在这里, 避免误触。
+# 按 alt-shift-; 进入, 按 esc 退出。
+#
+# ⚠ 每一条回到 main 的路径都必须带上那条 trigger, 漏一条就会让 sketchybar 上的
+#   红色 SERVICE 标留在屏幕上不消失 —— 而你其实已经回到 main 了。
+[mode.service.binding]
+esc = ['reload-config', 'mode main',
+       'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+r = ['flatten-workspace-tree', 'mode main',
+     'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']   # 重置当前工作区布局
+backspace = ['close-all-windows-but-current', 'mode main',
+             'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+alt-shift-h = ['join-with left', 'mode main',
+               'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+alt-shift-j = ['join-with down', 'mode main',
+               'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+alt-shift-k = ['join-with up', 'mode main',
+               'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+alt-shift-l = ['join-with right', 'mode main',
+               'exec-and-forget sketchybar --trigger aerospace_mode_change MODE=main']
+
+# ═══════════════════════════════════════════════════════════
+# 工作区 → 显示器绑定
+# ═══════════════════════════════════════════════════════════
+# 1-5 固定在主屏, 6-9 优先去副屏(副屏没接时回落到主屏)。
+# 这是你 2025-11 自己写的, 保留。不想要就整段删掉, 工作区就会跟着焦点走。
+[workspace-to-monitor-force-assignment]
+1 = ['main']
+2 = ['main']
+3 = ['main']
+4 = ['main']
+5 = ['main']
+T = ['main']
+6 = ['secondary', 'main']
+7 = ['secondary', 'main']
+8 = ['secondary', 'main']
+9 = ['secondary', 'main']
+
+# ═══════════════════════════════════════════════════════════
+# 窗口规则 —— 对应 yabairc 的 rule manage=off / rift 的 app_rules
+# ═══════════════════════════════════════════════════════════
+# 注意 Finder / 微信 / QQ 不在这里: 你 2026-08-07 已经把它们交回给 WM 平铺了。
+#
+# 2026-08-09 移除了原文件里 Ghostty 强制浮动那条 —— rift 配置里 Ghostty 是
+# 参与平铺的, 保持一致。想让它浮动就把最后那段注释打开。
+
+[[on-window-detected]]
+if.app-name-regex-substring = '(?i)python'
+run = ['layout floating']
+
+[[on-window-detected]]
+if.app-id = 'company.thebrowser.Browser'   # Arc
+run = ['layout floating']
+
+[[on-window-detected]]
+if.app-id = 'us.zoom.xos'                   # zoom
+run = ['layout floating']
+
+[[on-window-detected]]
+if.app-id = 'com.apple.systempreferences'   # 系统设置
+run = ['layout floating']
+
+[[on-window-detected]]
+if.app-id = 'com.apple.SystemProfiler'      # 系统信息
+run = ['layout floating']
+
+[[on-window-detected]]
+if.window-title-regex-substring = 'Preferences$'
+run = ['layout floating']
+
+[[on-window-detected]]
+if.window-title-regex-substring = 'Settings$'
+run = ['layout floating']
+
+# MATLAB。这台机器上没装(/Applications 里找不到), 规则留着换机器直接生效。
+[[on-window-detected]]
+if.window-title-regex-substring = '^MATLAB'
+run = ['layout floating']
+
+# 想让 Ghostty 浮动就打开这段:
+# [[on-window-detected]]
+# if.app-id = 'com.mitchellh.ghostty'
+# run = ['layout floating']
