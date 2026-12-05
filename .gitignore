@@ -1,0 +1,18 @@
+# macOS 自动生成
+.DS_Store
+
+# 改配置时留下的备份、日志
+*.bak
+*.bak.*
+*.log
+
+# npm 依赖（pyright 现在用 anaconda 里的，不需要）
+node_modules/
+
+# Claude Code 在这个目录的本地权限设置
+.claude/
+
+# Emacs 的备份、自动保存、锁文件
+*~
+\#*#
+.#*

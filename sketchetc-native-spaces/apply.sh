@@ -4,8 +4,6 @@
 # sketchetc 升级时跑 `git pull --ff-only`，本地改动会被 git stash 掉，
 # 所以升级完要重跑这个。同批还有:
 #   ~/dotfiles/sketchetc-menubar/apply.sh
-#   ~/dotfiles/sketchetc-perf/apply.sh
-#   ~/dotfiles/sketchetc-no-skhd/apply.sh
 #
 #   ~/dotfiles/sketchetc-native-spaces/apply.sh
 #
