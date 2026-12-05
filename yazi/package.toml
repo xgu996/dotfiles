@@ -1,0 +1,34 @@
+[[plugin.deps]]
+use = "dedukun/bookmarks"
+rev = "9ef1254"
+hash = "92fbb5483657fa7976cdf4e0104e18e0"
+
+[[plugin.deps]]
+use = "KKV9/compress"
+rev = "80e5268"
+hash = "868db729374b97871bc30b96d0e9061f"
+
+[[plugin.deps]]
+use = "ourongxing/fast-enter"
+rev = "9fe77d8"
+hash = "7ac02a3fa73cd734ddf4ac85af4c0507"
+
+[[plugin.deps]]
+use = "hankertrix/augment-command"
+rev = "561f6ec"
+hash = "38b093d444efe1386e0e959aa5be11f8"
+
+[[plugin.deps]]
+use = "yazi-rs/plugins:git"
+rev = "603fa36"
+hash = "347cc6b190eb0c2fd60513cc7ae37412"
+
+[[plugin.deps]]
+use = "yazi-rs/plugins:full-border"
+rev = "603fa36"
+hash = "f281261ff04ad7ec867c3f802a50835f"
+
+[[flavor.deps]]
+use = "yazi-rs/flavors:dracula"
+rev = "1183892"
+hash = "40136c9a02e166067a36d9ad618887f2"

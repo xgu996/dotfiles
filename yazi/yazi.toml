@@ -1,0 +1,21 @@
+# HTML 文件按 Enter 用系统默认浏览器打开
+[opener]
+browser = [
+	{ run = 'open "$@"', desc = "Open in browser", for = "macos" },
+]
+
+[open]
+prepend_rules = [
+	{ url = "*.{html,htm,xhtml,xht}", use = [ "browser", "edit", "reveal" ] },
+]
+
+# git.yazi：在文件列表里显示 git 状态
+[[plugin.prepend_fetchers]]
+url   = "*"
+run   = "git"
+group = "git"
+
+[[plugin.prepend_fetchers]]
+url   = "*/"
+run   = "git"
+group = "git"

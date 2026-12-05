@@ -9,9 +9,15 @@
     # clangd 在 macOS 上读 ~/Library/Preferences/clangd/config.yaml,
     # 不是 ~/.config/clangd —— 见 clangd --help 的 "User config" 一节
     ~/Library/Preferences/clangd: clangd
+    # tex-fmt 在 macOS 上读 ~/Library/Application Support/tex-fmt/tex-fmt.toml
+    # (见 tex-fmt README 的 Configuration 一节);Emacs 和 nvim 的 LaTeX 格式化共用
+    "~/Library/Application Support/tex-fmt": tex-fmt
     ~/.config/aerospace: aerospace
     ~/.config/borders: borders
-    ~/.config/alacritty: alacritty
     ~/.config/fastfetch: fastfetch
     ~/.config/neovide: neovide
     ~/.config/yazi: yazi
+    # Emacs：只链接自己写的配置；插件、缓存、custom.el、历史记录留在 ~/.emacs.d 不进 git
+    ~/.emacs.d/init.el: emacs/init.el
+    ~/.emacs.d/early-init.el: emacs/early-init.el
+    ~/.emacs.d/lisp: emacs/lisp
