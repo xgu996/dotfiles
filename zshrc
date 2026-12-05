@@ -164,7 +164,7 @@ export PATH
 # <<< juliaup initialize <<<
 
 # >>> open ai api key >>>
-# OPENAI_API_KEY is supplied by the local environment.
+export OPENAI_API_KEY="$(security find-generic-password -s openai-api-key -w 2>/dev/null)"  # key 存在 macOS 钥匙串里（服务名 openai-api-key）
 export PATH="/opt/homebrew/opt/gcc/bin:$PATH"
 export PATH="/Users/biubiu/.local/bin:$PATH"
 
