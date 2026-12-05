@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""LaTeX 格式化：先把段落里的短行合并成一行，再交给 tex-fmt 按 wraplen 折行、缩进、对齐表格。
+
+tex-fmt 只会拆长行、不会合并短行；latexindent -m 能合并，但 171 行就要 6 秒。
+所以合并这一步自己做（规则参照 latexindent 的 textWrapOptions），折行交给 tex-fmt。
+Emacs 的 \\cf（~/.emacs.d/lisp/init-tex.el）和 nvim 的 conform（nvim/lua/plugins/conform.lua）都调用本脚本。
+
+用法：tex-fmt-merge < in.tex > out.tex
+合并规则（合并后过长的行由 tex-fmt 按 wraplen 折开，所以只有非常长的行才会断）：
+  文字段落：
+  - 空行、注释行、\\begin/\\end、\\item、章节命令、\\[ \\] 都是段落边界
+  - 段落行只能以字母、数字、$、常见文字命令（\\emph、\\cite 等）开头；以其他命令开头的行不合并
+  - 行尾有注释（%）或强制换行（\\\\）时，不和下一行合并
+  公式（MATH_ENVS、\\[ \\]、$$ $$ 里）：
+  - 只保留 \\\\ 处的换行，同一行公式被手动拆成的几行合并成一行
+  - \\label、\\tag、\\nonumber、\\intertext 单独成行；\\begin/\\end 所在行、带注释的行不合并
+  表格、代码等（KEEP_ENVS）：内部一律不动
+  行尾写 % tex-fmt: skip 的行、% tex-fmt: off 到 on 之间，都不动
+"""
+import os
+import re
+import subprocess
+import sys
+
+MATH_ENVS = {
+    "equation", "align", "gather", "multline", "flalign", "alignat", "eqnarray",
+    "displaymath", "math", "split", "aligned", "gathered", "alignedat", "multlined", "cases",
+    "array", "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix",
+}
+KEEP_ENVS = {
+    # 表格（tex-fmt 的 format-tables 负责）、图
+    "tabular", "tabularx", "tabulary", "longtable", "tikzpicture", "pgfpicture",
+    # 代码、原样
+    "verbatim", "Verbatim", "lstlisting", "minted", "comment", "algorithmic", "algorithm2e",
+}
+# 公式里这些命令开头的行单独成行，不和上下合并
+MATH_OWN_LINE = re.compile(r"\\(?:label|tag|nonumber|notag|intertext|shortintertext)\b")
+# 以 \\、\\*、\\[2pt] 结尾：公式的强制换行，保留
+ROW_END = re.compile(r"\\\\(?:\*|\[[^\]]*\])?\s*$")
+
+# 段落行可以用这些命令开头（其余 \命令 开头的行视为结构行，不参与合并）
+TEXT_COMMANDS = (
+    "emph", "textbf", "textit", "texttt", "textsc", "textrm", "textsf", "underline",
+    "cite", "citet", "citep", "citeauthor", "ref", "eqref", "cref", "Cref", "autoref",
+    "footnote", "url", "href", "LaTeX", "TeX", "ie", "eg", "etal",
+)
+TEXT_START = re.compile(r"[A-Za-z0-9(\[\"'`$~-]|\\\(|\\(?:" + "|".join(TEXT_COMMANDS) + r")\b")
+ITEM = re.compile(r"\\item\b")
+BEGIN = re.compile(r"\\begin\{([^}]*)\}")
+END = re.compile(r"\\end\{([^}]*)\}")
+COMMENT = re.compile(r"(?<!\\)%")
+# 固定用 Homebrew 的 tex-fmt（0.5.7+）：Mason 里的 0.5.6 不认识 format-tables
+TEX_FMT = "/opt/homebrew/bin/tex-fmt" if os.access("/opt/homebrew/bin/tex-fmt", os.X_OK) else "tex-fmt"
+
+
+def env_name(name):
+    return name.rstrip("*")
+
+
+def wraplen():
+    """读 tex-fmt 实际生效的 wraplen（会按 tex-fmt 自己的规则找当前目录、仓库根、全局的 toml）。"""
+    try:
+        r = subprocess.run([TEX_FMT, "--args"], capture_output=True, text=True, timeout=5)
+        m = re.search(r"wraplen:\s*(\d+)", r.stdout + r.stderr)
+        return int(m.group(1)) if m else 80
+    except (OSError, subprocess.SubprocessError):
+        return 80
+
+
+# 公式折行点：顶层（不在 {} () [] \left…\right 里）的二元运算符前面
+MATH_BREAK_OPS = re.compile(r" (?=(?:[+\-=<>]|\\(?:le|ge|leq|geq|neq|approx|equiv|cdot|times)\b))")
+
+
+def break_math(line, limit):
+    """公式行超过 limit 时，在顶层的 + - = 等运算符前面断开；找不到这样的位置就交给 tex-fmt。"""
+    indent = line[: len(line) - len(line.lstrip())]
+    rest, pieces = line.strip(), []
+    while len(indent) + len(rest) > limit:
+        depth, cut, i = 0, None, 0
+        while i < len(rest) and len(indent) + i <= limit:
+            if rest.startswith("\\left", i) and not rest[i + 5: i + 6].isalpha():
+                depth += 1
+                i += 5
+                continue
+            if rest.startswith("\\right", i) and not rest[i + 6: i + 7].isalpha():
+                depth -= 1
+                i += 6
+                continue
+            c = rest[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c in "{([":
+                depth += 1
+            elif c in "})]":
+                depth -= 1
+            elif c == " " and depth == 0 and i > 0 and MATH_BREAK_OPS.match(rest, i):
+                cut = i
+            i += 1
+        if cut is None:
+            break
+        pieces.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    pieces.append(rest)
+    return [indent + p for p in pieces]
+
+
+def merge(lines):
+    out = []
+    stack = []             # 当前所在的环境（只记 MATH_ENVS 和 KEEP_ENVS）
+    display_math = False   # 是否在 \[ ... \] 或 $$ ... $$ 中
+    fmt_off = False        # 是否在 % tex-fmt: off ... on 中
+    joinable_prev = None   # out[-1] 能被下一行接上时，记它的类型："text" / "math"
+    math_rows = set()      # out 里哪些行是公式行（之后检查要不要在运算符处断开）
+
+    for raw in lines:
+        line = raw.rstrip("\n")
+        s = line.strip()
+
+        if re.search(r"%\s*tex-fmt:\s*off", s):
+            fmt_off = True
+        if fmt_off:
+            if re.search(r"%\s*tex-fmt:\s*on", s):
+                fmt_off = False
+            out.append(line)
+            joinable_prev = None
+            continue
+
+        # 本行处在哪种区域
+        if stack and stack[-1] in KEEP_ENVS:
+            mode = "keep"
+        elif display_math or (stack and stack[-1] in MATH_ENVS):
+            mode = "math"
+        else:
+            mode = "text"
+
+        has_env = BEGIN.search(s) or END.search(s) or re.search(r"\\\[|\\\]|\$\$", s)
+        plain = s != "" and not s.startswith("%") and not re.search(r"%\s*tex-fmt:\s*skip", s)
+        if mode == "text":
+            kind = "text" if plain and (TEXT_START.match(s) or ITEM.match(s)) else None
+        elif mode == "math":
+            kind = "math" if plain and not has_env and not MATH_OWN_LINE.match(s) else None
+        else:
+            kind = None
+        starts_item = bool(ITEM.match(s))
+
+        if kind and joinable_prev == kind and not starts_item:
+            out[-1] = out[-1].rstrip() + " " + s
+        else:
+            out.append(line)
+
+        # 这一行之后，下一行能否接上来
+        ends_hard = ROW_END.search(s) is not None or COMMENT.search(s) is not None
+        joinable_prev = kind if kind and not ends_hard else None
+        if kind == "math" and MATH_OWN_LINE.search(s):
+            joinable_prev = None
+
+        # 更新环境状态（看本行的 \begin / \end、\[ \]、$$）
+        for m in re.finditer(r"\\(begin|end)\{([^}]*)\}|\\\[|\\\]|\$\$", COMMENT.split(line)[0]):
+            tok, name = m.group(0), env_name(m.group(2) or "")
+            if m.group(1) == "begin" and (name in MATH_ENVS or name in KEEP_ENVS):
+                stack.append(name)
+            elif m.group(1) == "end" and stack and stack[-1] == name:
+                stack.pop()
+            elif tok == "\\[":
+                display_math = True
+            elif tok == "\\]":
+                display_math = False
+            elif tok == "$$":
+                display_math = not display_math
+        if has_env:
+            joinable_prev = None
+        if kind == "math":
+            math_rows.add(len(out) - 1)
+
+    # 合并后过长的公式行，在运算符前面断开（留 12 列给 tex-fmt 加的缩进）
+    limit = wraplen() - 12
+    final = []
+    for k, line in enumerate(out):
+        final.extend(break_math(line, limit) if k in math_rows and not COMMENT.search(line) else [line])
+    return "\n".join(final) + "\n"
+
+
+# tex-fmt 的 format-tables 只对齐表格；这些数学环境里的 & 由下面的 align_amp 对齐
+ALIGN_ENVS = {
+    "align", "aligned", "alignat", "alignedat", "flalign", "eqnarray", "split", "cases",
+    "array", "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix",
+}
+
+
+def split_cells(code):
+    """按顶层（不在花括号里、不是 \\&）的 & 切开一行。"""
+    cells, depth, start, i = [], 0, 0, 0
+    while i < len(code):
+        c = code[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c == "&" and depth == 0:
+            cells.append(code[start:i])
+            start = i + 1
+        i += 1
+    cells.append(code[start:])
+    return cells
+
+
+def align_block(lines):
+    """对齐一组行里的 &：每列补空格到同宽，写成 a & b & c。行尾注释原样接在后面。"""
+    rows, comments = {}, {}
+    for k, line in enumerate(lines):
+        m = COMMENT.search(line)
+        code = line[: m.start()] if m else line
+        cells = split_cells(code.strip())
+        if len(cells) > 1:
+            rows[k] = [c.strip() for c in cells]
+            comments[k] = (" " + line[m.start():]) if m else ""
+    if len(rows) < 1:
+        return lines
+    ncol = max(len(r) for r in rows.values())
+    width = [max((len(r[j]) for r in rows.values() if j < len(r) - 1), default=0) for j in range(ncol)]
+    out = list(lines)
+    for k, cells in rows.items():
+        indent = lines[k][: len(lines[k]) - len(lines[k].lstrip())]
+        padded = [c.ljust(width[j]) if j < len(cells) - 1 else c for j, c in enumerate(cells)]
+        out[k] = (indent + " & ".join(padded)).rstrip() + comments[k]
+    return out
+
+
+def align_amp(text):
+    """在 ALIGN_ENVS 里，把直接属于该环境的各行按 & 对齐（嵌套环境各管各的）。"""
+    lines = text.split("\n")
+    stack = []  # [环境名, 属于它的行号列表]
+    for k, line in enumerate(lines):
+        code = COMMENT.split(line)[0]
+        b, e = BEGIN.search(code), END.search(code)
+        if e and stack and env_name(e.group(1)) == stack[-1][0] and not b:
+            name, idx = stack.pop()
+            if name in ALIGN_ENVS:
+                for i, new in zip(idx, align_block([lines[i] for i in idx])):
+                    lines[i] = new
+            continue
+        if b and not e:
+            stack.append([env_name(b.group(1)), []])
+            continue
+        if stack:
+            stack[-1][1].append(k)
+    return "\n".join(lines)
+
+
+def main():
+    merged = merge(sys.stdin.read().splitlines())
+    result = subprocess.run([TEX_FMT, "--stdin"], input=merged, text=True, capture_output=True)
+    sys.stderr.write(result.stderr)
+    if result.returncode != 0:
+        sys.exit(result.returncode)
+    sys.stdout.write(align_amp(result.stdout))
+
+
+if __name__ == "__main__":
+    main()

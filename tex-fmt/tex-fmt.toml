@@ -1,0 +1,14 @@
+# tex-fmt 全局配置（Emacs \cf 和 nvim conform 共用）
+# 两边实际调用的是同目录下的 tex-fmt-merge：先合并短行，再用本配置跑 tex-fmt，最后对齐公式里的 &。
+# 链接到 ~/Library/Application Support/tex-fmt/tex-fmt.toml（macOS 的用户配置位置，见 install.conf.yaml）。
+# 论文仓库根目录如果有自己的 tex-fmt.toml，以仓库的为准。
+# 选项说明：https://github.com/WGUNDERWOOD/tex-fmt#configuration-file-options
+
+wraplen = 200          # 每行最多 200 列，只有非常长的行才折（100、150 都嫌窄，2026-12-04 改）
+wrapmin = 190          # 折行时尽量填到 190 列以上，避免一行很短（默认 70）
+tabsize = 2            # 缩进 2 格，和 nvim 的 tabstop = 2 一致
+tabchar = "space"      # 用空格缩进，不用 Tab
+format-tables = true   # 表格里的 & 对齐（0.5.7 起才有，旧版会默默忽略）
+lists = []             # 自定义的列表环境，写进来就像 itemize 一样排，如 ["steps"]
+
+# 局部不想被排版：行尾加 % tex-fmt: skip，或用 % tex-fmt: off … % tex-fmt: on 包住

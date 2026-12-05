@@ -14,9 +14,10 @@ conform.setup({
     c = { "clang-format" },
     cpp = { "clang-format" },
 
-    -- LaTeX
-    tex = { "latexindent" },
-    latex = { "latexindent" },
+    -- LaTeX：tex-fmt-merge（合并短行 → tex-fmt 折行、缩进、对齐表格 → 对齐公式 &）
+    -- 脚本和规则在 ~/dotfiles/tex-fmt/，和 Emacs 的 \cf 共用
+    tex = { "tex-fmt-merge" },
+    latex = { "tex-fmt-merge" },
 
     -- Markdown
     markdown = { "prettier" },
@@ -38,6 +39,13 @@ conform.setup({
       -- --fallback-style=Google : 找不到时用 Google,而不是 clang-format 默认的
       --                           LLVM —— 这就是"没配置过"时格式跑偏的原因
       prepend_args = { "--style=file", "--fallback-style=Google" },
+    },
+    ["tex-fmt-merge"] = {
+      -- 脚本里固定调用 Homebrew 的 tex-fmt(0.5.7+):Mason 里的 0.5.6 不认识
+      -- format-tables,会默默不对齐表格。出错时脚本返回非 0,conform 不改缓冲区。
+      command = "python3",
+      args = { "-I", vim.fn.expand("~/dotfiles/tex-fmt/tex-fmt-merge") },
+      stdin = true,
     },
   },
 
