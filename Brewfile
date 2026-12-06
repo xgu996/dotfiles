@@ -101,8 +101,6 @@ brew "hypre"
 brew "imagemagick"
 # Lightweight and flexible command-line JSON processor
 brew "jq"
-# Julia installer and version multiplexer
-brew "juliaup"
 # Simple terminal UI for git commands
 brew "lazygit"
 # Clone of ls with colorful output, file type icons, and more
