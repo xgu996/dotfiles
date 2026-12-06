@@ -1,8 +1,12 @@
+- defaults:
+    link:
+      relink: true
+
 - clean: ['~']
 
 - link:
-    ~/.zshrc: zshrc
-    ~/.tmux.conf: tmux.conf
+    ~/.zshrc: zsh/zshrc
+    ~/.tmux.conf: tmux/tmux.conf
     # C/C++ 全局格式兜底(Google + ColumnLimit 100);项目 .clang-format 优先
     ~/.clang-format: clang-format
     ~/.config/nvim: nvim
@@ -15,7 +19,6 @@
     ~/.config/aerospace: aerospace
     ~/.config/borders: borders
     ~/.config/fastfetch: fastfetch
-    ~/.config/neovide: neovide
     ~/.config/yazi: yazi
     # Emacs：只链接自己写的配置；插件、缓存、custom.el、历史记录留在 ~/.emacs.d 不进 git
     ~/.emacs.d/init.el: emacs/init.el

@@ -3,9 +3,9 @@
 #
 # sketchetc 升级时跑 `git pull --ff-only`，本地改动会被 git stash 掉，
 # 所以升级完要重跑这个。同批还有:
-#   ~/dotfiles/sketchetc-menubar/apply.sh
+#   ~/dotfiles/sketchybar/menubar/apply.sh
 #
-#   ~/dotfiles/sketchetc-native-spaces/apply.sh
+#   ~/dotfiles/sketchybar/native-spaces/apply.sh
 #
 # 桌面数不用配：建项时从 com.apple.spaces.plist 读主显示器的实际桌面数。
 # 但在调度中心增删桌面之后要重跑本脚本（或 `sketchybar --reload`）才跟得上。
@@ -58,7 +58,7 @@ _n=$(CONFIG_DIR="$APP/config" bash -c "source '$APP/config/plugins/spaces_lib.sh
 # ⚠ 算不出来就不写这一行，items/spaces.sh 会因此完全不加 display，
 #   退化成「两块屏都画」。宁可副屏多一排没用的，也不要再整排消失。
 # 可以用环境变量覆盖，万一 helper 算出的序号和 sketchybar 的编号对不上:
-#     SPACE_DISPLAY=2 ~/dotfiles/sketchetc-native-spaces/apply.sh
+#     SPACE_DISPLAY=2 ~/dotfiles/sketchybar/native-spaces/apply.sh
 # 症状是药丸跑到了错误的那块屏上。设成 0 或空则完全不限定 display。
 _d="${SPACE_DISPLAY:-}"
 if [ -z "$_d" ] && [ -x "$APP/config/plugins/bin/main_display" ]; then

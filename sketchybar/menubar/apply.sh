@@ -6,7 +6,7 @@
 # 升级时跑 `git pull --ff-only`, 遇到本地改动会 `git stash` 掉 —— sketchybarrc
 # 首当其冲。sketchetc-aerospace/apply.sh 就是为了躲这个才刻意不碰它。
 #
-#   ~/dotfiles/sketchetc-menubar/apply.sh
+#   ~/dotfiles/sketchybar/menubar/apply.sh
 #
 # 这里用幂等的 sed 而不是 diff hunk: perf.patch 的上下文绑死上游行号, 上游一动
 # 就整片失败; sed 按模式匹配, 重跑安全, 上游怎么改都还能落上去。

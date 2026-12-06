@@ -15,7 +15,7 @@
   ```
   未装则自动回退到 `npx -y ccusage@latest`(首次较慢)。
 
-## 接入 (已在 ~/dotfiles/tmux.conf 中配置)
+## 接入 (已在 ~/dotfiles/tmux/tmux.conf 中配置)
 ```tmux
 set -g @claude_limit_usd ""      # 留空=倒计时+已花费; 设成数字=剩余百分比
 set -g @ai_usage_show_gpt "on"   # 是否显示 GPT 占位

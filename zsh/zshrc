@@ -23,7 +23,7 @@ fi
 if [[ ! ${ZIM_HOME}/init.zsh -nt ${ZDOTDIR:-${HOME}}/.zimrc ]]; then
   source ${ZIM_HOME}/zimfw.zsh init -q
 fi
-source "$HOME/dotfiles/shell/catppuccin-mocha-syntax.zsh"
+source "$HOME/dotfiles/zsh/catppuccin-mocha-syntax.zsh"
 source ${ZIM_HOME}/init.zsh
 
 # History substring search
@@ -172,7 +172,7 @@ export PATH="/Users/biubiu/.local/bin:$PATH"
 # starship prompt
 # Catppuccin Mocha: prompt, fzf, file colors, autosuggestions.
 # ------------------
-source "$HOME/dotfiles/shell/catppuccin-mocha.zsh"
+source "$HOME/dotfiles/zsh/catppuccin-mocha.zsh"
 export STARSHIP_CONFIG="$HOME/dotfiles/starship/catppuccin-mocha.toml"
 eval "$(starship init zsh)"
 ulimit -n 8192
