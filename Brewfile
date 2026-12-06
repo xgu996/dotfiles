@@ -228,8 +228,6 @@ cask "ghostty"
 cask "gerlero/openfoam/openfoam@2312"
 # Move and resize windows using keyboard shortcuts or snap areas
 cask "rectangle"
-# Open-source code editor
-cask "visual-studio-code"
 # Create, manage, and run virtual machines
 cask "vmware-fusion"
 npm "@moonshot-ai/kimi-code"
