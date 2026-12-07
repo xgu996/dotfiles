@@ -38,12 +38,6 @@ export NVM_DIR="$HOME/.nvm"
 # Nix Daemon
 source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
 
-# >>> juliaup initialize >>>
-# !! Contents within this block are managed by juliaup !!
-path=('/Users/biubiu/.juliaup/bin' $path)
-export PATH
-# <<< juliaup initialize <<<
-
 # Homebrew gcc、自己的脚本（最后插入，优先级最高）
 export PATH="/opt/homebrew/opt/gcc/bin:$PATH"
 export PATH="/Users/biubiu/.local/bin:$PATH"

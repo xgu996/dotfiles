@@ -19,7 +19,8 @@ brew bundle install --file=Brewfile   # 装回全部软件
 |---|---|---|
 | `zsh/` | zsh 配置：`zshrc` 只负责加载，设置在 `configs/` 按主题分文件（`pre/` → 其余 → `post/`），配色在 `theme/` | `~/.zshrc` |
 | `starship/` | 提示符主题 | 由 `zshrc` 里的 `STARSHIP_CONFIG` 读取 |
-| `tmux/` | tmux 配置、主题、脚本 | `~/.tmux.conf` |
+| `tmux/` | tmux 配置、主题、脚本；插件由 tpm 装在 `~/.config/tmux/plugins/` | `~/.config/tmux/tmux.conf` |
+| `python/` | `pythonrc`：把交互历史写到 `~/.local/state/python_history` | `~/.config/python/pythonrc` |
 | `nvim/` | Neovim | `~/.config/nvim` |
 | `emacs/` | Emacs（只有自己写的 `init.el`、`early-init.el`、`lisp/`） | `~/.emacs.d/` 下同名 |
 | `yazi/` | 终端文件管理器 | `~/.config/yazi` |

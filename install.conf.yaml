@@ -6,7 +6,12 @@
 
 - link:
     ~/.zshrc: zsh/zshrc
-    ~/.tmux.conf: tmux/tmux.conf
+    # tmux 3.1+ 读 ~/.config/tmux/tmux.conf；tpm 见到这个位置会把插件装进 ~/.config/tmux/plugins/
+    ~/.config/tmux/tmux.conf: tmux/tmux.conf
+    # Python 交互历史挪到 ~/.local/state（zsh/configs/pre/xdg.zsh 的 PYTHONSTARTUP 指向它）
+    ~/.config/python/pythonrc:
+      path: python/pythonrc
+      create: true
     # C/C++ 全局格式兜底(Google + ColumnLimit 100);项目 .clang-format 优先
     ~/.clang-format: clang-format
     ~/.config/nvim: nvim

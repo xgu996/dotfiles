@@ -1,0 +1,28 @@
+# 普通 python 交互模式的启动脚本：把历史写到 $XDG_STATE_HOME/python_history，而不是 ~/.python_history。
+# 由 zsh/configs/pre/xdg.zsh 的 PYTHONSTARTUP 指向；IPython、bpython 有自己的历史，不经过这里。
+# 写法来自 xdg-ninja（b3nj5m1n/xdg-ninja issue #289），加了“历史文件还不存在”的处理。
+# Python 3.13 起可以直接设 PYTHON_HISTORY，到时这个文件可以删。
+# 局限：历史文件为空时，Python 自带的钩子仍会另写一份 ~/.python_history（读到内容后就不会）。
+
+
+def _setup_history():
+    import atexit
+    import os
+    import readline
+    import sys
+    from pathlib import Path
+
+    if hasattr(__builtins__, "__IPYTHON__") or "bpython" in sys.argv[0]:
+        return
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    history = state_home / "python_history"
+    history.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        readline.read_history_file(history)
+    except FileNotFoundError:
+        pass
+    atexit.register(readline.write_history_file, history)
+
+
+_setup_history()
+del _setup_history

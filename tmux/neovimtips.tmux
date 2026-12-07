@@ -24,7 +24,7 @@ apply_theme() {
     printf -v shell_script '%q' "$script_file"
     status_command="#(/bin/bash $shell_script status #{client_width})"
     right_format="#[#{?client_prefix,reverse,noreverse}]$status_command"
-    save_script="$HOME/.tmux/plugins/tmux-continuum/scripts/continuum_save.sh"
+    save_script="${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/tmux-continuum/scripts/continuum_save.sh"
     if [[ -x "$save_script" && -n "$(tmux show-option -gqv @continuum-save-interval)" ]]; then
         printf -v save_script '%q' "$save_script"
         right_format="#($save_script)$right_format"
