@@ -17,7 +17,7 @@ brew bundle install --file=Brewfile   # 装回全部软件
 
 | 文件夹 | 工具 | 链接到 |
 |---|---|---|
-| `zsh/` | zsh 配置、Catppuccin 配色 | `~/.zshrc` |
+| `zsh/` | zsh 配置：`zshrc` 只负责加载，设置在 `configs/` 按主题分文件（`pre/` → 其余 → `post/`），配色在 `theme/` | `~/.zshrc` |
 | `starship/` | 提示符主题 | 由 `zshrc` 里的 `STARSHIP_CONFIG` 读取 |
 | `tmux/` | tmux 配置、主题、脚本 | `~/.tmux.conf` |
 | `nvim/` | Neovim | `~/.config/nvim` |
