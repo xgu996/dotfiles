@@ -48,6 +48,16 @@
   ;; 会盖掉上面 K = 5k 的设置（nvim 里 K 也一律是 5k）
   (setq evil-collection-key-blacklist '("K"))
   :config
+  ;; Dired 里 evil-collection 占了 J（跳到文件）、H（硬链接）、L（加载 elisp）、B（字节编译），
+  ;; 盖掉上面的 5 格移动；它设完 Dired 的键位后再改回来。只动 Dired，其他模式不变。
+  (add-hook 'evil-collection-setup-hook
+            (lambda (mode &rest _)
+              (when (eq mode 'dired)
+                (evil-define-key 'normal dired-mode-map
+                  "J" (kbd "5j")
+                  "H" (kbd "5h")
+                  "L" (kbd "5l")
+                  "B" (kbd "5b")))))
   (evil-collection-init))
 
 ;; ---- leader 键（沿用 nvim：\ 是 leader，Space 是 localleader）----
@@ -80,6 +90,9 @@
   (kbd "C-e")        #'my/treemacs-toggle         ; 同上（nvim 里也是 C-e）
   (kbd "<leader>bb") #'mode-line-other-buffer     ; 切回上一个 buffer
   (kbd "<leader>bd") #'kill-current-buffer        ; 关闭当前 buffer
+  (kbd "<leader>bo") #'my/centaur-tabs-kill-others ; 关掉这一排的其他标签，定义在 init-tabs.el
+  (kbd "<leader>bh") #'my/centaur-tabs-kill-left   ; 关掉左边的标签
+  (kbd "<leader>bl") #'my/centaur-tabs-kill-right  ; 关掉右边的标签
   (kbd "[b")         #'centaur-tabs-backward      ; 上一个标签
   (kbd "]b")         #'centaur-tabs-forward       ; 下一个标签
   (kbd "<leader>qq") #'save-buffers-kill-terminal ; 退出 Emacs
